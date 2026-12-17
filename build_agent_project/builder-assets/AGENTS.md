@@ -91,7 +91,8 @@ JSON
 | 把业务场景映射成节点/工具/子图 | `realize-agent` |
 | 交付前检查职责/分支/子图 | `review-graph` |
 | 新增或修改工具 | `add-tool` |
-| 拆子图 | `create-subgraph` / `split-graph` |
+| 拆子图 / 拆分子模块 | `create-subgraph` / `split-graph` |
+| 新建子 Agent、让主模块调用（多 Agent 协作） | `create-agent` |
 | 调试构建失败 | `debug-build` |
 | 本地自检（import / 图结构 / 工具） | `test` |
 | 用户让你自己测试 / 真实运行验证 | `self-test` |
@@ -182,8 +183,8 @@ node scripts/platform_env.mjs delete MY_API_KEY
 - 新建 Agent 基于最小模板：`agent/graph.py` 只有 `agent`、`tools` 两个节点
   （xray：`__start__` / `agent` / `tools` / `__end__`，共 4 节点 4 边），`TOOLS = []`，
   `langgraph.json` 只有 `agent` 一张图；
-- **没有** `agent/graph_hitl.py`、`agent/subgraphs/`、`agent/rag.py`、`agent/mcp_example.py`；
-  需要时按对应 skill 新建并注册；
+- **没有** `agent/graph_hitl.py`、`agent/subgraphs/`、`agent/agents/`、`agent/rag.py`、`agent/mcp_example.py`；
+  需要时按对应 skill 新建；新建子 Agent 模块时按 `create-agent` 的约定导出编译图并在主图挂载/包成工具调用；
 - 模板里没有示例工具，也不要把示例工具加回来；这个 Agent 不需要工具时保持 `TOOLS = []`；
 - `scripts/` 下只有平台注入的 `platform_requirement.mjs`、`platform_selftest.mjs`，不要依赖其他脚本；
 - 任何「基线数字」（节点数、边数、工具数）以你改动前实测为准，不要背数字、不要照抄示例里的期望值。
@@ -230,12 +231,25 @@ EDGE_LABELS = {"agent->tools": "需要调用工具时", "agent->__end__": "可�
 - 条件边的 value 写清「什么情况下走这条线」，不要写「条件」「满足条件」；
 - 新增/重命名节点或分支时同步更新。
 
-### 子图约定（详见 `create-subgraph` / `split-graph`）
+### 子图与子 Agent 约定（详见 `create-subgraph` / `split-graph` / `create-agent`）
 
-- 子图编译后 `builder.add_node("<name>", <name>_graph)` 挂载，不要内联复制节点；
+- 子图/子 Agent 编译后 `builder.add_node("<name>", <name>_graph)` 挂载，不要内联复制节点；
 - `get_graph(xray=True)` 是扁平 namespace（`research:planner`），平台会合成 `research` 父节点；
 - namespace 一旦发布不要改名（会改变图拓扑/快照）；
-- 拆分阈值：主图 > 8-12 节点，或存在可复用/可独立测试的固定流程；2-3 个节点不要为拆而拆。
+- 拆分阈值：主图 > 8-12 节点，或存在可复用/可独立测试的固定流程；
+- **用户明确要求拆分/拆分子模块时，直接按用户要求拆，不受 8-12 阈值限制**；即使只有 2-3 个节点，
+  也要主动拆成子图或子 Agent 模块，不要以「节点太少不值得拆」为由拒绝；用户指定了边界就按指定边界，
+  未指定时按现有节点职责选最合理边界并在交付摘要说明；
+- **支持新建子 Agent 让主模块调用**：在 `agent/subgraphs/<name>.py` 或 `agent/agents/<name>.py`
+  新建并导出编译后的 `<name>_graph`（各自可有独立的节点/提示词/工具），主模块用以下任一种方式调用：
+  1. **子图节点挂载（推荐，流程图可见）**：`builder.add_node("<name>", <name>_graph)`，
+     用普通边或条件边从主图路由到子 Agent；共享状态用 `messages` (`add_messages`)，
+     额外字段在 State 中声明或用适配节点映射；
+  2. **工具调用（主 Agent 自主决策）**：在主图 `agent/tools.py` 里包一个 `@tool`
+     （例如 `call_research_agent(query: str) -> dict`）内部调用子 Agent 的 graph/函数，
+     加入 `TOOLS`；注意模型/连接必须在函数内惰性创建，import 阶段不读 key、不建连接；
+- 若子 Agent 需要作为独立图单独调用，可在 `langgraph.json` 的 `graphs` 增加条目并在 `NODE_LABELS` 补业务名，
+  `dependencies` 保持 `["."]`；但主模块要调用并在流程图展示，仍按上面的子图挂载/工具调用方式接入。
 
 ### HITL 约定（详见 `add-hitl`）
 

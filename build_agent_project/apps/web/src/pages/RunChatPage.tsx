@@ -48,7 +48,7 @@ import { AgentIdentity } from '@/components/layout/AgentIdentity'
 import { AgentTabs } from '@/components/layout/AgentTabs'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { formatDateTime } from '@/lib/format'
+import { formatDateTime, formatMessageTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 type ChatRole = 'user' | 'assistant' | 'tool' | 'system'
@@ -57,6 +57,7 @@ interface ChatMessage {
   id: string
   role: ChatRole
   content: string
+  createdAt?: string
   toolName?: string
   attachments?: string[]
 }
@@ -70,6 +71,7 @@ interface ParsedMessage {
   id?: string
   role: ChatRole
   content: string
+  createdAt?: string
   toolName?: string
   toolCalls: ToolCall[]
   attachments?: string[]
@@ -195,10 +197,16 @@ export function RunChatPage() {
     setError(null)
     setModelConfigError(false)
 
-    getThreadMessages(thread.id)
-      .then((response) => {
+    Promise.all([
+      getThreadMessages(thread.id),
+      getThread(thread.id).catch(() => null),
+    ])
+      .then(([response, detail]) => {
         if (cancelled) return
-        const history = messagesFromHistory(response.messages)
+        const history = messagesFromHistory(response.messages, {
+          fallbackTime: thread.created_at,
+          runTimes: detail?.runs.map((run) => run.created_at) ?? [],
+        })
         setMessages(history)
         if (!thread.title) {
           const firstUser = history.find((item) => item.role === 'user')
@@ -375,6 +383,7 @@ export function RunChatPage() {
     if (!parsed) return
 
     const id = parsed.id ?? (parsed.role === 'tool' ? 'tool-stream' : 'assistant-stream')
+    const createdAt = parsed.createdAt ?? new Date().toISOString()
 
     if (parsed.content) {
       setMessages((prev) =>
@@ -382,6 +391,7 @@ export function RunChatPage() {
           id,
           role: parsed.role,
           content: parsed.content,
+          createdAt,
           toolName: parsed.toolName,
         }),
       )
@@ -396,6 +406,7 @@ export function RunChatPage() {
             role: 'tool',
             toolName: call.name,
             content: call.args,
+            createdAt,
           })
         })
         return next
@@ -485,6 +496,7 @@ export function RunChatPage() {
         role: 'tool',
         toolName: name,
         content: stringifyUnknown(payload),
+        createdAt: new Date().toISOString(),
       }),
     )
   }
@@ -611,6 +623,7 @@ export function RunChatPage() {
         id: `user-${Date.now()}`,
         role: 'user',
         content: content || `[已上传 ${files.length} 个附件]`,
+        createdAt: new Date().toISOString(),
         attachments: files.map((item) => item.path),
       },
     ])
@@ -1197,11 +1210,20 @@ async function loadRequestedThread(
   }
 }
 
-function messagesFromHistory(rawMessages: unknown[]): ChatMessage[] {
+function messagesFromHistory(
+  rawMessages: unknown[],
+  timeContext?: { fallbackTime?: string; runTimes?: string[] },
+): ChatMessage[] {
   const result: ChatMessage[] = []
+  let turnIndex = -1
   rawMessages.forEach((raw, index) => {
     const parsed = parseIncomingMessage(raw)
     if (!parsed) return
+    if (parsed.role === 'user') turnIndex += 1
+    const turnTime =
+      turnIndex >= 0 ? timeContext?.runTimes?.[turnIndex] : undefined
+    const createdAt =
+      parsed.createdAt ?? turnTime ?? timeContext?.fallbackTime
     const baseId = `history-${index}-${parsed.id ?? 'msg'}`
     if (parsed.role !== 'tool') {
       if (parsed.content.trim() || parsed.role !== 'assistant') {
@@ -1209,6 +1231,7 @@ function messagesFromHistory(rawMessages: unknown[]): ChatMessage[] {
           id: baseId,
           role: parsed.role,
           content: parsed.content,
+          createdAt,
           toolName: parsed.toolName,
           attachments: parsed.attachments,
         })
@@ -1218,6 +1241,7 @@ function messagesFromHistory(rawMessages: unknown[]): ChatMessage[] {
         id: baseId,
         role: 'tool',
         content: parsed.content,
+        createdAt,
         toolName: parsed.toolName,
       })
     }
@@ -1227,6 +1251,7 @@ function messagesFromHistory(rawMessages: unknown[]): ChatMessage[] {
         role: 'tool',
         toolName: call.name,
         content: call.args,
+        createdAt,
       })
     })
   })
@@ -1266,6 +1291,7 @@ function ToolMessageGroup({ messages }: { messages: ChatMessage[] }) {
   const summary = isSingle
     ? (messages[0]?.content ?? '').replace(/\s+/g, ' ').trim()
     : uniqueNames.join(' · ')
+  const firstTime = messages[0]?.createdAt
 
   return (
     <div className="mx-auto max-w-3xl overflow-hidden rounded-lg border border-neutral-800/80 bg-neutral-900/40">
@@ -1282,6 +1308,11 @@ function ToolMessageGroup({ messages }: { messages: ChatMessage[] }) {
         <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-neutral-600">
           {summary || '无参数'}
         </span>
+        {firstTime ? (
+          <span className="shrink-0 font-mono text-[10px] text-neutral-600">
+            {formatMessageTime(firstTime)}
+          </span>
+        ) : null}
         <ChevronRight
           className={`size-3.5 shrink-0 text-neutral-600 transition-transform ${
             open ? 'rotate-90' : ''
@@ -1322,15 +1353,28 @@ function RunMessageItem({ message }: { message: ChatMessage }) {
             : 'max-w-[85%] rounded-xl border border-neutral-800 bg-neutral-900 px-3 py-2 text-neutral-300'
         }
       >
-        <p
+        <div
           className={
             isUser
-              ? 'mb-0.5 text-right text-[10px] font-medium text-neutral-600'
-              : 'mb-0.5 text-[10px] font-medium text-neutral-500'
+              ? 'mb-0.5 flex items-center justify-end gap-2 text-[10px] font-medium text-neutral-600'
+              : 'mb-0.5 flex items-center gap-2 text-[10px] font-medium text-neutral-500'
           }
         >
-          {isUser ? '你' : message.role === 'system' ? 'System' : 'Assistant'}
-        </p>
+          <span>
+            {isUser ? '你' : message.role === 'system' ? 'System' : 'Assistant'}
+          </span>
+          {message.createdAt ? (
+            <span
+              className={
+                isUser
+                  ? 'font-mono font-normal text-neutral-500'
+                  : 'font-mono font-normal text-neutral-600'
+              }
+            >
+              {formatMessageTime(message.createdAt)}
+            </span>
+          ) : null}
+        </div>
         {message.attachments && message.attachments.length > 0 ? (
           <div className={isUser ? 'mb-1 flex flex-wrap justify-end gap-1' : 'mb-1 flex flex-wrap gap-1'}>
             {message.attachments.map((name) => (
@@ -1434,8 +1478,21 @@ function parseIncomingMessage(chunk: unknown): ParsedMessage | null {
       : { content: rawContent, attachments: [] }
   const toolName = typeof value.name === 'string' ? value.name : undefined
   const toolCalls = parseToolCalls(value.tool_calls)
+  const createdAt = extractCreatedAt(value)
 
-  return { id, role, content, toolName, toolCalls, attachments }
+  return { id, role, content, createdAt, toolName, toolCalls, attachments }
+}
+
+function extractCreatedAt(value: Record<string, unknown>): string | undefined {
+  const direct = value.created_at ?? value.createdAt
+  if (typeof direct === 'string' && direct) return direct
+  for (const key of ['response_metadata', 'additional_kwargs', 'metadata']) {
+    const nested = value[key]
+    if (!isRecord(nested)) continue
+    const timestamp = nested.created_at ?? nested.createdAt
+    if (typeof timestamp === 'string' && timestamp) return timestamp
+  }
+  return undefined
 }
 
 function normalizeRole(raw: string | undefined): ChatRole {
@@ -1499,7 +1556,12 @@ function mergeChatMessage(
       : existing.content + incoming.content
 
   const next = [...list]
-  next[index] = { ...existing, ...incoming, content }
+  next[index] = {
+    ...existing,
+    ...incoming,
+    content,
+    createdAt: existing.createdAt ?? incoming.createdAt,
+  }
   return next
 }
 

@@ -44,7 +44,7 @@ import { AttachmentPicker } from '@/components/chat/AttachmentPicker'
 import { MarkdownContent } from '@/components/chat/MarkdownContent'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { formatDateTime } from '@/lib/format'
+import { formatDateTime, formatMessageTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import {
@@ -167,7 +167,13 @@ export function ChatPanel({
       if (prev.some((message) => message.id === id)) return prev
       return [
         ...prev,
-        { id, role: 'assistant', content: '', streaming: true },
+        {
+          id,
+          role: 'assistant',
+          content: '',
+          createdAt: new Date().toISOString(),
+          streaming: true,
+        },
       ]
     })
   }
@@ -464,6 +470,7 @@ export function ChatPanel({
         id: nextLocalMessageId('user'),
         role: 'user',
         content,
+        createdAt: new Date().toISOString(),
         attachments: files.map((item) => item.path),
       },
     ])
@@ -804,14 +811,24 @@ function MessageItem({ message }: { message: ChatMessage }) {
             : 'border border-neutral-800 bg-neutral-900 text-neutral-300',
         )}
       >
-        <p
+        <div
           className={cn(
-            'mb-0.5 text-[10px] font-medium',
-            isUser ? 'text-right text-neutral-600' : 'text-neutral-500',
+            'mb-0.5 flex items-center gap-2 text-[10px] font-medium',
+            isUser ? 'justify-end text-neutral-600' : 'text-neutral-500',
           )}
         >
-          {isUser ? '你' : 'Builder'}
-        </p>
+          <span>{isUser ? '你' : 'Builder'}</span>
+          {message.createdAt ? (
+            <span
+              className={cn(
+                'font-mono font-normal',
+                isUser ? 'text-neutral-500' : 'text-neutral-600',
+              )}
+            >
+              {formatMessageTime(message.createdAt)}
+            </span>
+          ) : null}
+        </div>
 
         {message.attachments && message.attachments.length > 0 ? (
           <div className={cn('mb-1 flex flex-wrap gap-1', isUser && 'justify-end')}>
@@ -987,6 +1004,7 @@ function mapHistory(messages: BuilderMessage[]): ChatMessage[] {
         id: message.id,
         role: 'tool',
         content: message.content,
+        createdAt: message.created_at,
         tools,
       })
       continue
@@ -996,6 +1014,7 @@ function mapHistory(messages: BuilderMessage[]): ChatMessage[] {
       id: message.id,
       role: message.role === 'user' ? 'user' : 'assistant',
       content: message.content,
+      createdAt: message.created_at,
       tools,
       usage,
       error,

@@ -14,7 +14,8 @@
 | `add-mcp` | 了解 MCP 限制（当前平台不支持自行接入） |
 | `set-env` | 设置/修改/删除 Agent 运行时环境变量（env） |
 | `create-subgraph` | 把一段固定流程拆成可下钻子图 |
-| `split-graph` | 主图过大，需要拆分重构 |
+| `create-agent` | 新建子 Agent 模块，让主模块通过子图/工具调用（多 Agent 协作） |
+| `split-graph` | 主图过大或用户明确要求拆分时，拆分子图/子模块 |
 | `debug-build` | build / import / get_graph 失败时排查 |
 | `test` | 本地自检：import、图结构、工具、图 JSON |
 | `self-test` | 用户让你自己测试时，Build + 真实运行时跑一条消息 |
