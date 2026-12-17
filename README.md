@@ -6,11 +6,11 @@
 
 ## 项目一览
 
-| 目录 | 项目 | 作用 | 技术栈 | 默认端口 |
-|---|---|---|---|---|
+| 目录                                                      | 项目 | 作用 | 技术栈 | 默认端口 |
+|---------------------------------------------------------|---|---|---|---|
 | [`build_agent_project/`](build_agent_project/README.md) | **Agent Builder** | Builder Chat 写 LangGraph 代码 → Docker 构建 → Aegra 运行 → 只读流程图 → Run Chat / Trace → 草稿 / 发布 / 回滚 | FastAPI · PostgreSQL · Redis · Aegra · Vite/React · OpenCode SDK | Web 7100 / API 7101 / Builder 7102 |
-| [`build_rag_project/`](build_rag_project/README.md) | **RAG Studio** | 上传 → 清洗 → 切片 → 标注 → 多引擎索引 → 召回测试 → 评测 → 发布 RAG Agent | FastAPI · PostgreSQL(pgvector) · Redis · Vite/React · OpenCode SDK | Web 7200 / API 7201 / Build Agent 7202 |
-| `resume/` | 作者求职简历 | 公开版简历（PDF / HTML / Markdown，联系方式已脱敏） | — | — |
+| [`build_rag_project/`](build_rag_project/README.md)     | **RAG Studio** | 上传 → 清洗 → 切片 → 标注 → 多引擎索引 → 召回测试 → 评测 → 发布 RAG Agent | FastAPI · PostgreSQL(pgvector) · Redis · Vite/React · OpenCode SDK | Web 7200 / API 7201 / Build Agent 7202 |
+| [`resume/`](resume/黄友霖-简历.md)                         | 作者求职简历 | 公开版简历（PDF / HTML / Markdown，联系方式已脱敏） | — | — |
 
 两个核心项目端口段互不冲突：Agent Builder 使用 `71xx`，RAG Studio 使用 `72xx`，可以同时启动。
 
