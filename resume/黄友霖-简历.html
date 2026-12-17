@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>黄友霖 - 全栈 Agent 开发</title>
+<style>
+  @page { size: A4; margin: 9mm 12mm; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Source Han Sans SC", sans-serif;
+    font-size: 9pt;
+    line-height: 1.38;
+    color: #1a1a1a;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page { max-width: 186mm; margin: 0 auto; }
+
+  header { border-bottom: 2px solid #1a1a1a; padding-bottom: 6px; margin-bottom: 9px; }
+  .name-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  h1 { font-size: 21pt; letter-spacing: 3px; margin: 0; font-weight: 700; }
+  .title { font-size: 9.6pt; color: #444; letter-spacing: .5px; text-align: right; }
+  .meta { margin-top: 5px; font-size: 9pt; color: #333; }
+  .meta .line { display: flex; flex-wrap: wrap; gap: 2px 18px; }
+  .meta .line + .line { margin-top: 2px; }
+  .meta b { font-weight: 600; color: #111; }
+
+  section { margin-bottom: 5px; }
+  h2 {
+    font-size: 10.5pt; font-weight: 700; letter-spacing: 1.5px;
+    margin: 0 0 6px; padding-left: 8px;
+    border-left: 3px solid #1a1a1a;
+    line-height: 1.25;
+  }
+  .summary { margin: 0; text-align: justify; }
+
+  /* 核心能力 */
+  .pillars { display: grid; grid-template-columns: 1fr; gap: 3px; margin: 0; }
+  .pillar { display: grid; grid-template-columns: 96px 1fr; gap: 10px; }
+  .pillar dt { font-weight: 600; color: #111; white-space: nowrap; }
+  .pillar dd { margin: 0; color: #262626; text-align: justify; }
+
+  /* 技术栈 */
+  .skills { display: grid; grid-template-columns: 82px 1fr; gap: 1px 10px; margin: 0; }
+  .skills dt { font-weight: 600; color: #111; }
+  .skills dd { margin: 0; color: #262626; text-align: justify; }
+
+  /* 经历 */
+  .job { margin-bottom: 5px; }
+  .job:last-child { margin-bottom: 0; }
+  .job-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; page-break-after: avoid; }
+  .job-head .co { font-weight: 700; font-size: 10pt; }
+  .job-head .role { color: #333; font-size: 9.3pt; }
+  .job-head .date { font-size: 9pt; color: #333; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .job-desc { color: #333; margin: 1px 0 3px; }
+  ul { margin: 2px 0 0; padding-left: 15px; }
+  li { margin-bottom: 0.5px; text-align: justify; page-break-inside: avoid; }
+  li::marker { color: #888; }
+  .sub { font-weight: 600; color: #111; }
+  .stack { color: #555; font-size: 8.9pt; }
+
+  .cols { display: flex; gap: 18px; }
+  .cols > div { flex: 1; }
+  .edu-item { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+  .edu-item .sch { font-weight: 600; white-space: nowrap; }
+  .edu-item .info { color: #333; flex: 1; }
+  .edu-item .date { color: #444; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .note { margin-top: 8px; padding-top: 6px; border-top: 1px dashed #bbb; font-size: 8.4pt; color: #777; }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header>
+    <div class="name-row">
+      <h1>黄友霖</h1>
+      <div class="title">全栈 Agent 开发 · AI 应用工程<br />10 年研发经验</div>
+    </div>
+    <div class="meta">
+      <div class="line">
+        <span><b>电话</b> 153****9628</span>
+        <span><b>邮箱</b> 5643****@qq.com</span>
+        <span><b>现居</b> 厦门</span>
+      </div>
+    </div>
+  </header>
+
+  <section>
+    <h2>个人优势</h2>
+    <p class="summary">
+      10 年研发经验，近两年以「全栈 + AI Agent」为主线：既能用 Flutter 一套代码交付 Android / iOS 双端并独立上架，
+      也能自己写 PHP、Java 服务端接口与数据层，需求从客户端到服务端一个人推到上线。
+      在 Agent 侧做的是工程化落地，不只是调 API 试用——把业务能力封装成 Agent 可稳定调用的工具集，
+      配合提示编排、RAG 知识库检索与问题集回归评测，让 Agent 从「能演示」走到「能交给业务用」。
+      日常以 Cursor、Claude Code、Codex、OpenCode 为主力编码环境，绝大多数业务代码由 AI 生成初稿，
+      自己负责架构拆分、Review 与最终验收，交付效率明显提升。
+      在合趣企业知识库项目里落地过 RAG：完成文档切片、Embedding、向量检索与答案锚定原文；在 Agent 项目里负责工具层与检索接入，定义入参 schema、超时重试与失败回退，用问题集做版本回归。<br />
+      对 LangChain / LangGraph / AutoGen 等 Agent 框架与 Trace 分析有了解（平台/算法团队落地，我在业务侧使用），了解其编排模型与选型思路。
+    </p>
+  </section>
+
+  <section>
+    <h2>核心能力</h2>
+    <dl class="pillars">
+      <div class="pillar">
+        <dt>全栈端到端</dt>
+        <dd>客户端 + 服务端 + 数据层一人闭环：Flutter 双端、PHP / Java 接口、Vue 管理端。不依赖跨角色排期，能独立把功能推到上线并承担线上问题定位。</dd>
+      </div>
+      <div class="pillar">
+        <dt>AI Agent 工程</dt>
+        <dd>业务能力 → Agent 可调用工具（入参 schema、超时重试、失败回退）→ 提示编排与上下文治理 → RAG 降低幻觉 → 问题集回归评测。交付可复用、可维护的 Agent，而不是一次性 Demo。</dd>
+      </div>
+      <div class="pillar">
+        <dt>AI 工程化</dt>
+        <dd>在合趣企业知识库落地文档切片、Embedding、向量检索与答案锚定；在 Agent 项目里做工具层与检索接入；了解 LangChain / LangGraph / AutoGen 与 Trace 分析。</dd>
+      </div>
+    </dl>
+  </section>
+
+  <section>
+    <h2>技术栈</h2>
+    <dl class="skills">
+      <dt>AI / Agent（落地）</dt>
+      <dd>Agent 编排（意图识别 / 工具调用 / 多轮上下文）、RAG（文档切片 / Embedding / 向量检索 / 引用锚定）、提示与上下文工程、工具入参 schema / 超时重试 / 失败回退、问题集回归</dd>
+      <dt>AI 工程（了解）</dt>
+      <dd>LangChain / LangGraph / AutoGen、Trace 分析（链路追踪 / 失败定位 / Token 成本）、Rerank、LLM-as-judge</dd>
+      <dt>AI 编码</dt>
+      <dd>Cursor、Claude Code、Codex、OpenCode、项目规则文件（.cursorrules / CLAUDE.md）、AI 单测生成、AI Code Review</dd>
+      <dt>服务端</dt>
+      <dd>PHP、Java（Spring Boot）、Python、MySQL、Redis、RESTful 接口设计与联调、Vue 管理端</dd>
+      <dt>跨端</dt>
+      <dd>Flutter（Android / iOS / Web / Windows / macOS）、GetX、Dio、flutter_blue_plus、flutter_screenutil</dd>
+      <dt>Android</dt>
+      <dd>Kotlin、Java、MVVM / MVP、自定义 View、协程、Framework 层定制</dd>
+      <dt>通信</dt>
+      <dd>WebRTC、WebSocket、MQTT、BLE、Serial / USB</dd>
+      <dt>桌面 / 3D</dt>
+      <dd>Electron（Windows / macOS 打包）、Babylon.js、Three.js</dd>
+    </dl>
+  </section>
+
+  <section>
+    <h2>工作经历</h2>
+
+    <div class="job">
+      <div class="job-head">
+        <div>
+          <span class="co">北京四方小仓科技有限公司</span>
+          <span class="role">　全栈开发 / AI Agent 工程</span>
+        </div>
+        <div class="date">2024.01 – 至今</div>
+      </div>
+      <div class="job-desc">以 AI Agent 落地与全栈交付为主：Agent 侧负责工具化与效果治理，客户端与服务端两侧由本人独立实现。</div>
+      <ul>
+        <li><span class="sub">Agent 工程化落地：</span>把业务流程拆成「意图识别 → 工具选择 → 参数抽取 → 执行 → 结果校验」的可编排链路，沉淀出一套可复用的 Agent 制作流程，让同类需求按流程产出而不用每次从零搭。</li>
+        <li><span class="sub">工具层建设：</span>将内部业务接口封装为 Agent 可调用的工具集，明确定义入参 schema、超时重试与失败回退语义，使 Agent 能稳定调用真实系统完成查询与操作，而不只是产出文本。</li>
+        <li><span class="sub">检索接入：</span>在 Agent 中接入团队知识库/代码检索能力，把召回内容作为上下文并标注来源；针对命中不准调整提示与上下文约束。</li>
+        <li><span class="sub">提示与上下文治理：</span>系统提示、示例与多轮上下文裁剪分层管理，控制 token 成本并提升同类问题回答的一致性；建立问题集对不同版本做回归对比，定位效果退化。</li>
+        <li><span class="sub">全栈交付：</span>Flutter 负责 Android / iOS 双端业务开发与版本发布，PHP 与 Java 承担服务端接口及数据层实现，一人打通客户端到服务端，缩短功能从开发到上架的周期。</li>
+        <li><span class="sub">AI 辅助研发流程：</span>以 Cursor、Claude Code、Codex、OpenCode 为日常编码环境，用项目规则文件约束生成；AI 产出先过 Code Review 与单测再合入，减少返工。</li>
+        <li><span class="sub">存量代码提效：</span>用 AI 梳理调用链、补测试与迁移脚本，再人工确认改动范围，减少定位时间。</li>
+      </ul>
+      <div class="stack">技术栈：Agent 编排 / 提示工程 / RAG / Trace 分析、Agent 框架（LangChain / LangGraph / AutoGen）、Python、PHP、Java、Flutter（Dart）、RESTful、AI 编码工具（Cursor / Claude Code / Codex / OpenCode）</div>
+    </div>
+
+    <div class="job">
+      <div class="job-head">
+        <div>
+          <span class="co">厦门市合趣信息科技有限公司</span>
+          <span class="role">　移动开发（跨端 + 服务端）</span>
+        </div>
+        <div class="date">2022.08 – 2023.12</div>
+      </div>
+      <div class="job-desc">负责会展类 App、企业知识库与桌面端工具研发，覆盖移动端、Web 端与服务端。</div>
+      <ul>
+        <li><span class="sub">云上投洽会：</span>Flutter 单套代码交付 Android 与 iOS 双端并完成上架，接入极光推送、腾讯 IM、微信登录与分享；针对长列表与图片加载定位并优化滑动卡顿，改善列表滚动流畅度。</li>
+        <li><span class="sub">企业知识库：</span>独立完成前后端（Vue + Spring Boot + Python），接入 ChatGLM 类模型；完成文档切片、Embedding、向量检索与答案锚定原文，提升回答匹配准确度。</li>
+        <li><span class="sub">数据后台：</span>维护 Web 管理端，支撑运营侧配置与数据维护需求。</li>
+        <li><span class="sub">桌面端：</span>使用 Electron 完成 Windows / macOS 打包，实现悬浮球与划词快速问答。</li>
+        <li><span class="sub">Web3D 预研：</span>调研 Babylon.js / Three.js 在业务中的可行性，产出技术选型结论。</li>
+      </ul>
+      <div class="stack">技术栈：Flutter、Dart、Vue、Spring Boot、Python、Electron、Babylon.js / Three.js</div>
+    </div>
+
+    <div class="job">
+      <div class="job-head">
+        <div>
+          <span class="co">华云数据控股集团有限公司</span>
+          <span class="role">　Android 开发</span>
+        </div>
+        <div class="date">2022.02 – 2022.08</div>
+      </div>
+      <div class="job-desc">云手机与安卓应用市场两条产品线，涉及实时音视频与系统层改造。</div>
+      <ul>
+        <li><span class="sub">华云云手机：</span>Flutter 开发，用 WebRTC 建立云手机实时画面通道、WebSocket 传输控制指令，打通支付宝与微信支付。</li>
+        <li>实现手机视频自动映射到云手机视频、多点触控指令同步，完成移动端对云端设备的低延迟操作体验。</li>
+        <li>调研并制定「手机摄像头 → 云端安卓模拟器」的数据流方案，定制模拟器 Framework 层摄像头，接收端侧图像数据并替换数据源。</li>
+        <li>修改 WebRTC 源码做降噪处理，减少通话回传噪音干扰。</li>
+        <li><span class="sub">安卓应用市场：</span>原生开发，实现多线程断点续传下载。</li>
+      </ul>
+      <div class="stack">技术栈：Flutter、WebRTC、WebSocket、Android Framework、Java</div>
+    </div>
+
+    <div class="job">
+      <div class="job-head">
+        <div>
+          <span class="co">奥佳华（OGAWA）</span>
+          <span class="role">　Android 开发</span>
+        </div>
+        <div class="date">2020.10 – 2021.10</div>
+      </div>
+      <div class="job-desc">智能按摩椅配套 App 与售后系统，核心是硬件连接与工程结构治理。</div>
+      <ul>
+        <li><span class="sub">健康管家：</span>Flutter + flutter_blue_plus + MQTT 连接按摩椅，负责设备发现、连接、characteristic 读写/通知、断线重连与指令封装；用 GetX 管理状态、Dio 处理网络。</li>
+        <li>负责 Android 模块化重构（Kotlin + MVVM + 协程），制定组件开发方式、抽取公共组件库，并用自定义 View 与 SVG 路径动画提升表现力；负责需求拆解与任务分配。</li>
+        <li><span class="sub">售后系统：</span>Flutter 双端开发，使用 GetX 组织状态与路由、Dio 处理网络、shared_preferences 做本地存储、flutter_screenutil 适配多屏尺寸，接入下拉刷新与图片同步。</li>
+      </ul>
+      <div class="stack">技术栈：Flutter、flutter_blue_plus、MQTT、GetX、Dio、Kotlin、MVVM</div>
+    </div>
+
+    <div class="job">
+      <div class="job-head">
+        <div>
+          <span class="co">互动创想公司</span>
+          <span class="role">　Android 开发</span>
+        </div>
+        <div class="date">2018.10 – 2020.10</div>
+      </div>
+      <div class="job-desc">多款 C 端与终端设备 App，覆盖电商、广告机、名片与招聘场景。</div>
+      <ul>
+        <li><span class="sub">精灵之泉：</span>穿搭指导与电商导购 App，包含注册登录、商品展示与下单、本地升级、推送通知；接入地图定位拓展客户、直播互动与 IM 聊天。</li>
+        <li><span class="sub">潮牌广告机：</span>App 端与终端广告机双端开发，通过 Socket 实现本地或远端推送图片、视频与 HTML 模板，并同步控制终端播放。</li>
+        <li><span class="sub">智能名片：</span>原生 + 部分 H5 混合页面，实现名片编辑、销售人员活跃度与任务采集、任务推广与海报分享，集成在线 IM、小视频与消息推送。</li>
+        <li><span class="sub">招聘书：</span>招聘端与应聘端合一的招聘应用，以社区、聊天、动态形式完成投递与沟通，接入支付能力。</li>
+      </ul>
+      <div class="stack">技术栈：Java、Android 原生、Socket、IM、支付 SDK、地图 SDK、H5 混合</div>
+    </div>
+
+    <div class="job">
+      <div class="job-head">
+        <div>
+          <span class="co">印天科技</span>
+          <span class="role">　Android 开发</span>
+        </div>
+        <div class="date">2016.05 – 2018.09</div>
+      </div>
+      <div class="job-desc">物联网图书馆系列，终端 App 与 Framework 层定制。</div>
+      <ul>
+        <li>自助借还书终端 App：通过 Serial、Socket、USB 与硬件通信，基于 OkHttp3 / Dagger2 / EventBus / MQTT / MVP 组织工程，集成人脸识别与 GreenDAO 3 本地存储。</li>
+        <li>按书架尺寸差异定制陈列样式，支持多种证件类型输入；依据在架数量与离线库数据动态展示当前书本信息，实现书本取出与放入的自动感知。</li>
+        <li>定制 Framework 签名认证，处理横竖屏切换与状态栏隐藏等系统级需求；在 Linux 环境下安装编译环境并编译安卓源码，按业务修改 Framework 代码。</li>
+      </ul>
+      <div class="stack">技术栈：Java、Android Framework、Linux、Serial / USB、MQTT、MVP</div>
+    </div>
+  </section>
+
+  <section>
+    <h2>项目经历（北京四方小仓）</h2>
+
+    <div class="job">
+      <div class="job-head">
+        <div>
+          <span class="co">邮件驱动的 WMS 建单 Agent + 客服工作台</span>
+          <span class="role">　全栈开发 / AI Agent 工程</span>
+        </div>
+        <div class="date">2024.01 – 至今</div>
+      </div>
+      <ul>
+        <li>接入业务邮箱，解析邮件正文与附件，抽取客户、物料、数量、交期等字段；按「意图识别 → 字段抽取 → 校验/追问 → 调用 WMS 建单 → 结果回写」编排 Agent，异常走失败回退与人工介入。</li>
+        <li>将 WMS 查询/建单接口封装为 Agent 工具，定义入参 schema、超时重试与失败回退；设计客服 Workspace，展示邮件、解析结果与 Agent 执行步骤，客服确认/修改后提交。</li>
+        <li>每天处理约 50 封邮件，单封处理耗时约 8 分钟。</li>
+      </ul>
+    </div>
+
+    <div class="job">
+      <div class="job-head">
+        <div>
+          <span class="co">基于 Ticket 代码与 API 的客服问答 Agent</span>
+          <span class="role">　全栈开发 / AI Agent 工程</span>
+        </div>
+        <div class="date">2024.01 – 至今</div>
+      </div>
+      <ul>
+        <li>以 Ticket 后端代码、接口定义、历史工单为知识源，接入检索能力；Agent 负责意图识别、检索代码/接口、生成带来源的回答。</li>
+        <li>查询类与操作类 API 分开封装，操作类加权限校验与人工确认；低置信度或高风险操作转人工，避免编造与误操作。</li>
+      </ul>
+    </div>
+
+    <div class="job">
+      <div class="job-head">
+        <div>
+          <span class="co">LSO App（Flutter 双端）</span>
+          <span class="role">　Flutter 开发</span>
+        </div>
+        <div class="date">2024.01 – 至今</div>
+      </div>
+      <ul>
+        <li>Flutter 单套代码交付 Android / iOS，负责业务模块、接口联调与版本发布。</li>
+        <li>完成 Android / iOS 上架与版本迭代，关注启动、列表滚动、图片加载等端侧性能与线上稳定性。</li>
+      </ul>
+    </div>
+  </section>
+
+  <div class="cols">
+    <div>
+      <section>
+        <h2>教育经历</h2>
+        <div class="edu-item">
+          <span class="sch">福建理工大学</span>
+          <span class="info">本科 · 电气工程及其自动化</span>
+          <span class="date">2013–2015</span>
+        </div>
+        <div class="edu-item" style="margin-top:2px;">
+          <span class="sch">厦门城市职业学院</span>
+          <span class="info">大专 · 电子信息工程</span>
+          <span class="date">2010–2013</span>
+        </div>
+      </section>
+    </div>
+    <div>
+      <section>
+        <h2>资格证书</h2>
+        <div>计算机一级</div>
+      </section>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>
