@@ -1,38 +1,69 @@
-# OS / editor
+# ── OS / editor / IDE ────────────────────────────────────────────
 .DS_Store
 **/.DS_Store
+._*
+.AppleDouble
+.LSOverride
 .idea/
 .vscode/
+.fleet/
+.history/
+*.iml
+*.ipr
+*.iws
 *.swp
 
-# Secrets / local env
+# ── Secrets / local env ─────────────────────────────────────────
 .env
 .env.*
+.env.local
 !.env.example
 !.env.publish.example
 **/.env
 **/.env.*
 !**/.env.example
 !**/.env.publish.example
+.pnpm-store/
 
-# Dependencies / caches / build outputs
+# ── Python ───────────────────────────────────────────────────────
 **/__pycache__/
 **/*.py[cod]
 **/.venv/
 **/venv/
+**/.venv.bak/
 **/.pytest_cache/
 **/.ruff_cache/
 **/.mypy_cache/
+**/.tox/
+**/*.egg-info/
+.coverage
+htmlcov/
+
+# ── Node / frontend ──────────────────────────────────────────────
 **/node_modules/
 **/.vite/
 **/dist/
+**/.cache/
+**/.eslintcache
+*.tsbuildinfo
+npm-debug.log*
+yarn-error.log*
+
+# ── Local dev runtime ───────────────────────────────────────────
 **/.dev/
-*.log
-
-# Runtime data
-**/workspaces/
 **/logs/
-build_rag_project/apps/api/data/
+*.log
+*.pid
+**/test-results/
+**/playwright-report/
+**/.ragstudio/
+**/.agentbuilder/
 
-# Local generated agent workspace (created by Agent Builder at runtime)
+# ── Runtime data / generated workspaces ────────────────────────
+**/workspaces/
+build_rag_project/apps/api/data/
+build_rag_project/data/uploads/*
+!build_rag_project/data/uploads/.gitkeep
+
+# Agent Builder 本地生成的示例 Agent 工作区
 /ufde-csr-agent/
