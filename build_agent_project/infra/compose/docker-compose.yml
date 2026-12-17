@@ -47,7 +47,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:7100}
       CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:-}
-      WORKSPACES_ROOT: /app/workspaces
+      WORKSPACES_ROOT: /workspaces
       AGENT_TEMPLATE_PATH: /agent-template-min
       BUILDER_URL: http://builder:4100
       AEGRA_DOCKER_NETWORK: agent-builder_default
@@ -58,7 +58,7 @@ services:
     ports:
       - "${API_PORT:-7101}:8010"
     volumes:
-      - workspaces:/app/workspaces
+      - workspaces:/workspaces
       - ../../agent-template-min:/agent-template-min:ro
       - /var/run/docker.sock:/var/run/docker.sock
     extra_hosts:
@@ -149,4 +149,11 @@ services:
 volumes:
   pgdata:
   redisdata:
+  # 命名卷由本地 bind 驱动持久化到宿主机目录，dev.sh 与容器模式共用同一份数据；
+  # 工作区不放在源码目录里，避免 WebStorm 扫描到嵌套 .git。
   workspaces:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${AGENT_WORKSPACES_DIR:-${HOME}/.agent-builder/workspaces}

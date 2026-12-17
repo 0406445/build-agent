@@ -40,9 +40,11 @@ Agent Builder（build_agent_project）
 ```bash
 cd build_agent_project
 cp .env.example .env      # 按需填写 LLM / Ollama / Langfuse 配置
-make up                   # 启动 Web 7100 / API 7101 / Builder 7102
+./dev.sh                  # 启动 Web 7100 / API 7101 / Builder 7102
 # 打开 http://localhost:7100
 ```
+
+Agent 工作区默认存放在 `~/.agent-builder/workspaces`（可用 `AGENT_WORKSPACES_DIR` 覆盖），并通过 Docker 卷 `agent-builder_workspaces` 映射，不在源码树内；`./dev.sh` 与 Docker Compose 容器模式共用这份数据。
 
 本地开发、Docker 资源分组、GC、模板自检等见 [`build_agent_project/README.md`](build_agent_project/README.md) 和 [`build_agent_project/AGENTS.md`](build_agent_project/AGENTS.md)。
 

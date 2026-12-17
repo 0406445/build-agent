@@ -16,8 +16,9 @@
 - 工具测试：`--memory 512m --pids-limit 128`，30s 超时；需要联网所以保留 bridge。
 - Aegra 运行时：每个版本一个容器，`127.0.0.1:<随机端口>` 映射，不暴露到公网；
   限制 `--memory 1g --cpus 2 --pids-limit 256`。
-- Builder sidecar：只接受绝对路径 workspace，可配 `BUILDER_ALLOWED_ROOT` 限制在
-  `apps/api/workspaces` 下；sidecar 本身不挂 Docker socket。
+- Builder sidecar：只接受绝对路径 workspace，可配 `BUILDER_ALLOWED_ROOT` 限制在当前
+  Agent 工作区目录（默认 `~/.agent-builder/workspaces`，由 Docker volume 映射）下；
+  sidecar 本身不挂 Docker socket。
 - API 进程**永不 import 用户代码**；所有用户代码执行都在容器里。
 
 ## 数据

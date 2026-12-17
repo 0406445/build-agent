@@ -354,9 +354,18 @@ cd apps/api && uv run python ../../scripts/e2e_smoke.py
 ## 10. 快速开始（骨架建好后）
 
 ```bash
-# 一键启动全部（推荐）
-make up        # Web 7100 / API 7101 / Builder 7102
-make down      # 停止
+# 一键启动本机开发环境（推荐）
+cd build_agent_project
+./dev.sh           # Postgres/Redis + 迁移 + Builder:7102 + API:7101 + Web:7100
+./dev.sh status    # 查看状态
+./dev.sh logs api  # 跟踪日志（api / builder / web）
+./dev.sh down      # 停止应用（数据库保留）
+
+# 工作区存储：
+#   ~/.agent-builder/workspaces（默认，可用 AGENT_WORKSPACES_DIR 改）
+#   Docker volume agent-builder_workspaces 通过 bind driver 映射到同一目录，
+#   因此本机 dev.sh 与 Docker Compose 容器模式共用同一份 Agent 工作区数据，
+#   工作区也不会再出现在源码目录里。
 
 # 或者手动
 # 0. 一键准备（根目录）

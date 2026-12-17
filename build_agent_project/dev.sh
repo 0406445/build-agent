@@ -31,6 +31,17 @@ COMPOSE="docker compose -f infra/compose/docker-compose.yml"
 LOG_DIR="$ROOT/.dev"
 mkdir -p "$LOG_DIR"
 
+# Agent 工作区：宿主机目录 + Docker 命名卷（agent-builder_workspaces）共用同一份数据。
+# 默认放 ~/.agent-builder/workspaces，不放进源码目录，避免 WebStorm 扫到嵌套 .git。
+WORKSPACES_VOLUME="agent-builder_workspaces"
+WORKSPACES_DIR="${AGENT_WORKSPACES_DIR:-${WORKSPACES_ROOT:-$HOME/.agent-builder/workspaces}}"
+case "$WORKSPACES_DIR" in
+  "~")   WORKSPACES_DIR="$HOME" ;;
+  "~/"*) WORKSPACES_DIR="$HOME/${WORKSPACES_DIR#\~/}" ;;
+esac
+export AGENT_WORKSPACES_DIR="$WORKSPACES_DIR"
+export WORKSPACES_ROOT="$WORKSPACES_DIR"
+
 api_url="http://localhost:${API_PORT}/api/health"
 builder_url="http://localhost:${BUILDER_PORT}/health"
 web_url="http://localhost:${WEB_PORT}"
@@ -79,6 +90,44 @@ start_db() {
   say "[db] postgres:${POSTGRES_PORT} redis:${REDIS_PORT}"
   $COMPOSE up -d postgres redis >/dev/null
   ok "database containers up"
+}
+
+ensure_workspace_volume() {
+  mkdir -p "$WORKSPACES_DIR"
+  if docker volume inspect "$WORKSPACES_VOLUME" >/dev/null 2>&1; then
+    local current
+    current="$(docker volume inspect -f '{{index .Options "device"}}' "$WORKSPACES_VOLUME" 2>/dev/null || true)"
+    if [[ -n "$current" && "$current" != "$WORKSPACES_DIR" ]]; then
+      warn "docker volume ${WORKSPACES_VOLUME} 指向 ${current}，与 ${WORKSPACES_DIR} 不一致"
+    fi
+  else
+    docker volume create --driver local \
+      --opt type=none --opt o=bind --opt device="$WORKSPACES_DIR" \
+      "$WORKSPACES_VOLUME" >/dev/null
+    ok "created docker volume ${WORKSPACES_VOLUME} -> ${WORKSPACES_DIR}"
+  fi
+}
+
+migrate_workspaces() {
+  local legacy="$ROOT/apps/api/workspaces"
+  mkdir -p "$WORKSPACES_DIR"
+  if [[ -d "$legacy" && -f "$LOG_DIR/api.pid" ]] && is_up "$api_url"; then
+    say "[workspaces] 检测到旧的宿主机工作区，先停止旧应用进程"
+    stop_app
+  fi
+  if [[ -d "$legacy" ]]; then
+    if [[ -n "$(find "$legacy" -mindepth 1 -maxdepth 1 2>/dev/null | head -n 1)" ]]; then
+      say "[workspaces] migrate ${legacy} -> ${WORKSPACES_DIR}"
+      if cp -a "$legacy"/. "$WORKSPACES_DIR"/; then
+        rm -rf "$legacy"
+        ok "workspaces migrated（Docker volume ${WORKSPACES_VOLUME}）"
+      else
+        warn "workspace migration failed; kept ${legacy}"
+      fi
+    else
+      rmdir "$legacy" 2>/dev/null || rm -rf "$legacy"
+    fi
+  fi
 }
 
 start_app() {
@@ -142,14 +191,17 @@ case "${1:-up}" in
   up|start)
     ensure_deps
     start_db
+    ensure_workspace_volume
+    migrate_workspaces
     start_app
     echo
     say "启动完成"
-    echo "  Web      http://localhost:${WEB_PORT}"
-    echo "  API      http://localhost:${API_PORT}/docs"
-    echo "  Builder  http://localhost:${BUILDER_PORT}/health"
-    echo "  日志     .dev/*.log"
-    echo "  停止     ./dev.sh down"
+    echo "  Web        http://localhost:${WEB_PORT}"
+    echo "  API        http://localhost:${API_PORT}/docs"
+    echo "  Builder    http://localhost:${BUILDER_PORT}/health"
+    echo "  Workspaces ${WORKSPACES_DIR} (volume: ${WORKSPACES_VOLUME})"
+    echo "  日志       .dev/*.log"
+    echo "  停止       ./dev.sh down"
     ;;
   down|stop)
     stop_app
@@ -158,6 +210,8 @@ case "${1:-up}" in
     stop_app
     sleep 1
     start_db
+    ensure_workspace_volume
+    migrate_workspaces
     start_app
     ;;
   status)
