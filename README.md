@@ -1,6 +1,6 @@
 # build-agent
 
-> 自用 / 开源的 Agent 构建与 RAG 工作台 monorepo。
+> 自用 / 开源的 **Agent 构建 + RAG 工作台** monorepo。
 >
 > 包含两个核心项目：**Agent Builder**（可视化构建、调试、发布 LangGraph Agent）与 **RAG Studio**（文档 → 知识库 → 检索 / 评测 → RAG Agent）。
 
@@ -8,66 +8,141 @@
 
 | 目录 | 项目 | 作用 | 技术栈 | 默认端口 |
 |---|---|---|---|---|
-| [`build_agent_project/`](build_agent_project/README.md) | **Agent Builder** | Builder Chat 写 LangGraph 代码 → Docker 构建 → Aegra 运行 → 只读流程图 → Run Chat / Trace → 草稿 / 发布 / 回滚 | FastAPI + PostgreSQL + Redis + Aegra + Vite/React + OpenCode SDK | Web 7100 / API 7101 / Builder 7102 |
-| [`build_rag_project/`](build_rag_project/README.md) | **RAG Studio** | 上传 → 清洗 → 切片 → 标注 → 多引擎索引 → 召回测试 → 评测 → 发布 RAG Agent | FastAPI + PostgreSQL(pgvector) + Redis + Vite/React + OpenCode SDK | Web 7200 / API 7201 / Build Agent 7202 |
-| `ufde-csr-agent/` | 示例 Agent 工作区 | 由 Agent Builder 生成并交付的 UFDE 客服交单助手（通过 HTTP 对接 RAG Studio）；本地运行产物，默认不入库 | LangGraph + RAG HTTP API | — |
+| [`build_agent_project/`](build_agent_project/README.md) | **Agent Builder** | Builder Chat 写 LangGraph 代码 → Docker 构建 → Aegra 运行 → 只读流程图 → Run Chat / Trace → 草稿 / 发布 / 回滚 | FastAPI · PostgreSQL · Redis · Aegra · Vite/React · OpenCode SDK | Web 7100 / API 7101 / Builder 7102 |
+| [`build_rag_project/`](build_rag_project/README.md) | **RAG Studio** | 上传 → 清洗 → 切片 → 标注 → 多引擎索引 → 召回测试 → 评测 → 发布 RAG Agent | FastAPI · PostgreSQL(pgvector) · Redis · Vite/React · OpenCode SDK | Web 7200 / API 7201 / Build Agent 7202 |
+| `resume/` | 作者求职简历 | 公开版简历（PDF / HTML / Markdown，联系方式已脱敏） | — | — |
 
-两个核心项目端口段互不冲突（Agent Builder 使用 71xx，RAG Studio 使用 72xx），可以同时启动。
+两个核心项目端口段互不冲突：Agent Builder 使用 `71xx`，RAG Studio 使用 `72xx`，可以同时启动。
+
+## 界面预览
+
+### Agent Builder
+
+| Agents | Builder Chat |
+|---|---|
+| ![Agent Builder · Agents](docs/screenshots/agent-builder-agents.png) | ![Agent Builder · Builder Chat](docs/screenshots/agent-builder-builder.png) |
+
+| 只读流程图 | 工具与运行 |
+|---|---|
+| ![Agent Builder · Graph](docs/screenshots/agent-builder-graph.png) | ![Agent Builder · Tools](docs/screenshots/agent-builder-tools.png) |
+
+| 版本 / 发布 / 回滚 | 运行记录 |
+|---|---|
+| ![Agent Builder · Versions](docs/screenshots/agent-builder-versions.png) | ![Agent Builder · Runs](docs/screenshots/agent-builder-runs.png) |
+
+### RAG Studio
+
+| 知识库工作台 | 文档 / 切片 / 标注 |
+|---|---|
+| ![RAG Studio · KBs](docs/screenshots/rag-studio-kbs.png) | ![RAG Studio · KB Detail](docs/screenshots/rag-studio-kb-detail.png) |
+
+| 召回测试 | Build 向导 |
+|---|---|
+| ![RAG Studio · Retrieval](docs/screenshots/rag-studio-retrieval.png) | ![RAG Studio · Build](docs/screenshots/rag-studio-build.png) |
+
+## 核心能力
+
+### Agent Builder
+
+- **Builder Chat**：真实 OpenCode 会话，需求未确认先追问，工具调用默认折叠；支持文件 / 文件夹附件。
+- **Build = 草稿**：Docker 构建用户 LangGraph 代码，自动提取 `get_graph(xray=True)` 流程图；不影响生产版本。
+- **运行与调试**：Aegra 运行时按需启动；草稿调试、HITL 审批 / 恢复、Run Chat SSE 节点高亮、Trace / Token 成本。
+- **Publish / Rollback**：发布版本不可变，active release 唯一；回滚只切版本，不重建。
+- **自测与验收**：用户说「你自己测一下」可自动同步草稿、Build 并真实跑一条消息；支持用例逐条验收。
+- **资源治理**：Agent 级内存 / CPU / 并发 / 空闲回收；镜像按 release / thread / runtime 引用保留，GC 只清理无主资源。
+- **离线开发套件**：`agentctl-local` 支持 `init / check / pack / push`，本地写对、检查通过再上传草稿工作区。
+
+### RAG Studio
+
+- **RAG Studio 工作台**：知识库是数据边界；上传、解析清洗、切片、标注、召回测试、评测在库内完成。
+- **多引擎检索**：pgvector / pg_bm25 / Elasticsearch / SAG2 / PageIndex / GraphRAG，多引擎加权 RRF 融合，可配 rewrite / multi-query / rerank / min_score 校准。
+- **Build 向导**：9 步建库流程（提交文件 → 处理 → 检查切片 → 标注 → 引擎 → 召回 → 评测 → 发布 Agent → 验收问答），Build Chat 通过 `ragctl` 受控执行。
+- **本地优先知识库**：`ragctl-local` 支持离线 `init / add / build / search / ask`，`push` 可将本地 bundle 推送到服务器。
+- **Agent 对外门面**：发布 RAG Agent、API Key、配额、引用回答、历史与流式输出。
+- **评测 / 观测**：RAGAS + Langfuse Trace、召回率 / MRR / nDCG 指标。
 
 ## 典型链路
 
-```text
-RAG Studio（build_rag_project）
-  本地文档 / 知识库 / 检索 / 评测 / 已发布 RAG Agent API
-          │
-          │ HTTP（rag_search / rag_ask）
-          ▼
-Agent Builder（build_agent_project）
-  创建 Agent → Builder Chat 生成代码 → Build 草稿 → 调试 / 自测 → Publish → Run Chat / Trace
-          │
-          ▼
-  运行中的 Agent 实例（如 ufde-csr-agent）
+```mermaid
+flowchart LR
+  subgraph RAG["RAG Studio · build_rag_project"]
+    D[文档 / 清洗 / 切片] --> L[标注 / 引擎 / 召回测试 / 评测]
+    L --> RA[RAG Agent API]
+  end
+
+  subgraph AB["Agent Builder · build_agent_project"]
+    BC[Builder Chat] --> B[Build 草稿 / 图提取]
+    B --> RT[Aegra 运行时 / Run Chat / Trace]
+    RT --> P[Publish / Rollback]
+  end
+
+  RA -- "HTTP: rag_search / rag_ask" --> RT
+  RT --> G[运行中的 Agent 实例<br/>Builder 生成的业务 Agent]
 ```
 
-- Agent Builder 产出的是可直接运行的 LangGraph Agent（单 Agent、Aegra 运行时、Docker 镜像按版本管理）。
-- RAG Studio 既提供知识库工作台，也可以通过 `ragctl` / `agentctl-local` 等本地 CLI 离线建库、检查和上传。
-- 生成出来的 Agent 工作区默认放在项目根目录（本仓库将示例 `ufde-csr-agent/` 通过 `.gitignore` 排除）。
+- Agent Builder 产出可直接运行的 LangGraph Agent（单 Agent、Aegra 运行时、Docker 镜像按版本管理）。
+- RAG Studio 提供知识库工作台与 RAG Agent API；Agent 通过工具/HTTP 对接知识库检索与问答。
+- 生成出来的 Agent 工作区默认存放在运行时数据卷中，不进入本仓库源码树。
 
 ## 快速开始
+
+> 两个项目都需要本机 Docker Desktop；`.env` 从 `.env.example` 复制后按需填写模型配置。所有 `.env` / `.env.*` 均已被忽略，**不要把真实密钥提交进仓库**。
 
 ### Agent Builder
 
 ```bash
 cd build_agent_project
-cp .env.example .env      # 按需填写 LLM / Ollama / Langfuse 配置
-./dev.sh                  # 启动 Web 7100 / API 7101 / Builder 7102
+cp .env.example .env      # 填写 LLM / Ollama / SSE / Langfuse 等配置
+./dev.sh                  # Postgres/Redis + Builder:7102 + API:7101 + Web:7100
 # 打开 http://localhost:7100
 ```
 
-Agent 工作区默认存放在 `~/.agent-builder/workspaces`（可用 `AGENT_WORKSPACES_DIR` 覆盖），并通过 Docker 卷 `agent-builder_workspaces` 映射，不在源码树内；`./dev.sh` 与 Docker Compose 容器模式共用这份数据。
+```bash
+./dev.sh status           # 查看服务状态
+./dev.sh logs api         # 查看日志（api / builder / web）
+./dev.sh down             # 停止应用（数据库保留）
+```
 
-本地开发、Docker 资源分组、GC、模板自检等见 [`build_agent_project/README.md`](build_agent_project/README.md) 和 [`build_agent_project/AGENTS.md`](build_agent_project/AGENTS.md)。
+- Agent 工作区：`~/.agent-builder/workspaces`（可用 `AGENT_WORKSPACES_DIR` 覆盖），通过 Docker volume `agent-builder_workspaces` 映射；`dev.sh` 与 Docker Compose 容器模式共用同一份数据，不放在源码目录 `apps/api/workspaces` 里。
+- 本地开发、Docker 资源分组、GC、模板自检等见 [`build_agent_project/README.md`](build_agent_project/README.md) 和 [`build_agent_project/AGENTS.md`](build_agent_project/AGENTS.md)。
 
 ### RAG Studio
 
 ```bash
 cd build_rag_project
-cp .env.example .env      # 按需填写 LLM / embedding / rerank 配置
-make up                   # 构建并启动 postgres / redis / api / web
-docker compose -f infra/compose/docker-compose.yml exec api alembic upgrade head
-# 工作台 http://localhost:7200 ，API 文档 http://localhost:7201/docs
+cp .env.example .env      # 填写 LLM / embedding / rerank 配置
+./dev.sh                  # postgres/redis + 迁移 + API:7201 + Web:7200
 ```
 
-也可以 `./dev.sh` 一把启动本地开发环境。Build 向导、本地优先知识库、`ragctl-local` 等见 [`build_rag_project/README.md`](build_rag_project/README.md)。
+```bash
+./dev.sh --with-es        # 额外启动 Elasticsearch:7212
+./dev.sh --no-infra       # 数据库已运行，只起 API/Web
+# 或一键 Composer 容器：make up
+```
 
-### 本地 Agent 开发 CLI
+- 运行时数据：`~/.rag-studio/data`（`uploads / graph / pageindex / sag2 / build-workspaces`，可用 `RAG_DATA_DIR` 覆盖），映射为 Docker volume `rag-studio_data`；`dev.sh` 与 Compose 模式共用，不落在源码目录 `apps/api/data`。
+- Build 向导、本地优先知识库、`ragctl-local` 等见 [`build_rag_project/README.md`](build_rag_project/README.md)。
 
-两个项目各自带一个离线 CLI 套件（不依赖服务端源码即可检查 / 打包）：
+### 本地 Agent / RAG 开发 CLI
 
 | 项目 | 目录 | 安装包 / 命令 | 文档 |
 |---|---|---|---|
 | Agent Builder | `build_agent_project/offline/` | `agentbuilder-offline` / `agentctl-local` | [`offline/README.md`](build_agent_project/offline/README.md) |
 | RAG Studio | `build_rag_project/offline/` | `ragstudio-offline` / `ragctl-local` | [`offline/README.md`](build_rag_project/offline/README.md) |
+
+## 数据与 Volume
+
+| 项目 | Docker Volume | 宿主机目录（默认） | 内容 |
+|---|---|---|---|
+| Agent Builder | `agent-builder_workspaces` | `~/.agent-builder/workspaces` | 新建 Agent 时自动初始化的草稿工作区、附件 |
+| RAG Studio | `rag-studio_data` | `~/.rag-studio/data` | `uploads`、`graph`、`pageindex`、`sag2`、`build-workspaces` |
+| RAG Studio 基础设施 | `rag-studio_pgdata` / `rag-studio_redisdata` / `rag-studio_esdata` | Docker 管理 | Postgres / Redis / ES 数据 |
+
+两个业务数据卷均使用 `local` 驱动的 bind 模式映射到宿主机目录，因此：
+
+- `./dev.sh` 启动的宿主机 API / Builder 与 Docker Compose 容器读写同一份数据；
+- 数据不在源码目录里，不会污染 Git / IDE（WebStorm 也不会再扫描到嵌套 `.git`）；
+- 换机器迁移时备份/恢复对应宿主机目录即可。
 
 ## 目录结构
 
@@ -76,6 +151,8 @@ build-agent/
   README.md
   .gitignore
   .github/workflows/           # CI：Agent Builder、RAG Studio、PyPI 发布
+  docs/screenshots/            # README 界面截图
+  resume/                      # 作者求职简历（联系方式已脱敏）
   build_agent_project/         # Agent Builder
     apps/api/                  # FastAPI 控制面
     apps/web/                  # Vite + React 前端
@@ -100,15 +177,7 @@ build-agent/
     docs/                      # CONTRACTS / BUILD_AGENT
     infra/compose/             # Docker Compose
     tests/                     # 单元 / 流程测试
-  ufde-csr-agent/              # 本地生成的示例 Agent 工作区（gitignore）
 ```
-
-## 环境与密钥
-
-- 每个子项目都有 `.env.example`，复制为 `.env` 后按需修改；`.env`、`.env.*`、`.env.publish` 均已被忽略，**不要把真实密钥提交进仓库**。
-- `build_agent_project` 需要 LLM Provider（DeepSeek / Ollama Cloud 等）以及可用的本机 Docker / OpenCode。
-- `build_rag_project` 默认使用本地 embedding / rerank 模型（首次下载），LLM 可走 OpenAI 兼容接口或 Ollama。
-- 运行数据、缓存、虚拟环境、`node_modules`、`.dev/`、上传目录、`data/` 等均不入库。
 
 ## CI
 
@@ -120,8 +189,15 @@ build-agent/
 | `rag-studio.yml` | `build_rag_project/**` | API ruff/import + 本地 KB smoke、Web 构建、Build Agent typecheck/build |
 | `publish-ragstudio-offline.yml` | tag `ragstudio-offline-v*` / 手动 | 构建并发布 `ragstudio-offline` 到 PyPI |
 
+## 作者 · 求职简历
+
+**黄友霖** · 全栈开发 / AI Agent 工程 / Flutter 跨端（10 年研发经验 · 厦门）
+
+- 简历：[PDF](resume/黄友霖-简历.pdf) · [HTML](resume/黄友霖-简历.html) · [Markdown](resume/黄友霖-简历.md)
+- 方向：AI Agent 应用工程、Flutter / Android 跨端、全栈交付
+- 说明：公开版本已隐藏手机号、邮箱等联系方式；原始求职资料、岗位采集数据与学习清单未放入本仓库。
+
 ## 文档入口
 
 - Agent Builder：`build_agent_project/README.md`、`build_agent_project/docs/CONTRACTS.md`、`build_agent_project/docs/SECURITY.md`、`build_agent_project/AGENTS.md`
 - RAG Studio：`build_rag_project/README.md`、`build_rag_project/docs/CONTRACTS.md`、`build_rag_project/docs/BUILD_AGENT.md`、`build_rag_project/offline/docs/LOCAL_KB.md`
-- 本地 Agent 示例：`ufde-csr-agent/AGENTS.md`（本地生成，不入库）

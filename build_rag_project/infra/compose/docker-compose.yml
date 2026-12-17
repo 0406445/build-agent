@@ -106,6 +106,8 @@ services:
       MINIO_ENABLED: ${MINIO_ENABLED:-false}
       MINIO_ENDPOINT: minio:9000
       UPLOAD_DIR: /app/data/uploads
+      SAG2_PATH: /app/data/sag2
+      BUILD_AGENT_WORKSPACE_ROOT: /app/data/build-workspaces
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:7200}
       LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://ollama.com}
@@ -120,7 +122,7 @@ services:
     ports:
       - "${API_PORT:-7201}:7201"
     volumes:
-      - uploads:/app/data/uploads
+      - data:/app/data
     depends_on:
       postgres:
         condition: service_healthy
@@ -148,7 +150,7 @@ services:
       BUILD_AGENT_TOKEN: ${BUILD_AGENT_TOKEN:-}
       BUILD_MAX_RUNTIME_MS: ${BUILD_MAX_RUNTIME_MS:-900000}
     volumes:
-      - buildworkspaces:/app/data/build-workspaces
+      - data:/app/data
       - ${HOME}/.local/share/opencode/auth.json:/root/.local/share/opencode/auth.json:ro
       - ${HOME}/.config/opencode:/root/.config/opencode:ro
     ports:
@@ -181,5 +183,11 @@ volumes:
   redisdata:
   esdata:
   miniodata:
-  uploads:
-  buildworkspaces:
+  # 运行时数据卷（uploads / graph / pageindex / sag2 / build-workspaces）
+  # 由 local bind 驱动映射到宿主机目录，dev.sh 与容器模式共用同一份数据。
+  data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${RAG_DATA_DIR:-${HOME}/.rag-studio/data}

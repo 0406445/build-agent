@@ -147,6 +147,8 @@ make stop             # 停止但保留容器
 
 Ctrl-C 停掉本次启动的进程，数据库容器保留（`make down` 关闭）。日志在 `build_rag_project/.dev/`。
 
+运行时数据（上传文件、Graph/PageIndex 索引、SAG2、Build 工作区）默认存放在 `~/.rag-studio/data`（可用 `RAG_DATA_DIR` 覆盖），并映射为 Docker 卷 `rag-studio_data`；`./dev.sh` 与 Docker Compose 容器模式共用这一份数据，不会落在源码树 `apps/api/data` 里。
+
 也可以手动分步：
 
 ```bash
@@ -198,7 +200,7 @@ make web-dev          # http://localhost:7200
 | `RETRIEVAL_CONCURRENCY` / `RETRIEVAL_CACHE_TTL_S` / `RETRIEVAL_CACHE_SIZE` | `4` / `30` / `128` | 多引擎并发与检索缓存 |
 | `EVAL_ANSWER_MODE` | `extractive` | 评测答案侧：extractive 或 llm |
 | `QUERY_REWRITE_TIMEOUT_S` | `12` | 改写超时；超时回退原 query（有历史时用确定性合并兜底） |
-| `UPLOAD_DIR` | `./data/uploads` | 容器内固定 `/app/data/uploads`，挂载 `uploads` 卷 |
+| `UPLOAD_DIR` | `./data/uploads` | `dev.sh` 自动指向 `~/.rag-studio/data/uploads`；容器内固定 `/app/data/uploads`，挂载 `data` 卷 |
 | `ES_ENABLED` / `ES_URL` | `false` / `http://localhost:7212` | 容器内 `ES_URL=http://elasticsearch:9200` |
 | `MINIO_ENABLED` / `MINIO_ENDPOINT` | `false` / `localhost:7213` | 容器内 `MINIO_ENDPOINT=minio:9000` |
 | `CORS_ORIGINS` | `http://localhost:7200` | 逗号分隔 |
@@ -247,6 +249,6 @@ build_rag_project/
   offline/             # 本地 CLI / local_kb / skill / 文档
   packages/engines/    # 可插拔引擎（SAG2 / PageIndex / ES / Graph）
   infra/compose/       # Docker Compose + initdb
-  data/uploads/        # 本地上传目录（gitignore）
-  dev.sh               # 本地一键开发（基础设施 + 迁移 + API/Web）
+  data/uploads/        # 仓库占位 .gitkeep；运行时数据在 ~/.rag-studio/data（Docker volume rag-studio_data）
+  dev.sh               # 本地一键开发（基础设施 + 迁移 + API/Web，自动准备数据卷）
 ```
