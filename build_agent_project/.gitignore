@@ -1,0 +1,47 @@
+# env
+.env
+.env.local
+!.env.example
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.venv.bak/
+build/
+dist/
+
+# node
+node_modules/
+npm-debug.log*
+.pnpm-store/
+.eslintcache
+
+# vite
+apps/web/dist/
+apps/web/.vite/
+
+# builder sidecar
+services/builder/dist/
+
+# runtime data
+workspaces/
+data/
+logs/
+*.log
+
+# os / editor
+.DS_Store
+.idea/
+.vscode/
+
+# docker
+infra/compose/.env
+infra/compose/data/
+
+# local dev pid/log
+.dev/

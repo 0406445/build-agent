@@ -1,0 +1,52 @@
+[
+  {
+    "name": "order_lookup_reply",
+    "graph": "agent",
+    "requires_model": true,
+    "input": {"message": "帮我查订单 A1001 的状态"},
+    "expect": {"contains": ["A1001"]}
+  },
+  {
+    "name": "logistics_query_reply",
+    "graph": "agent",
+    "requires_model": true,
+    "input": {"message": "帮我查物流单号 SF1001 到哪里了"},
+    "expect": {"contains": ["SF1001"]}
+  },
+  {
+    "name": "hitl_approve_refund_500",
+    "graph": "agent_hitl",
+    "resume": true,
+    "input": {"message": "请帮我退款 500 元"},
+    "expect": {
+      "interrupt": {"action": "refund", "amount": 500},
+      "approved": true,
+      "status": "executed",
+      "contains": ["已执行", "500"]
+    }
+  },
+  {
+    "name": "hitl_reject_refund_88",
+    "graph": "agent_hitl",
+    "resume": false,
+    "input": {"message": "帮我退款 88 元"},
+    "expect": {
+      "interrupt": {"action": "refund", "amount": 88},
+      "approved": false,
+      "status": "rejected",
+      "contains": ["已拒绝", "88"]
+    }
+  },
+  {
+    "name": "hitl_amount_parse_transfer_1200",
+    "graph": "agent_hitl",
+    "resume": true,
+    "input": {"message": "给供应商转账 1200 元"},
+    "expect": {
+      "interrupt": {"action": "transfer", "amount": 1200},
+      "approved": true,
+      "status": "executed",
+      "contains": ["transfer", "1200"]
+    }
+  }
+]

@@ -1,0 +1,13 @@
+**/node_modules
+**/dist
+**/.venv
+**/__pycache__
+**/*.pyc
+**/.env
+**/.env.*
+**/.pytest_cache
+**/.ruff_cache
+apps/api/workspaces
+apps/api/.venv
+agent-template/.venv
+services/builder/dist

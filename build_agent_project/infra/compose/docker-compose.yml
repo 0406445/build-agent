@@ -1,0 +1,152 @@
+# Day 1 只起依赖：Postgres + Redis。
+# Aegra / API / Web 先在本机跑，等容器化任务明确后再加这里。
+name: agent-builder
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: agent-builder-project-postgres
+    labels:
+      com.agent-builder.top: agent-builder
+      com.agent-builder.group: project-running
+      com.agent-builder.stack: infra
+      com.agent-builder.component: postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-builder}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-builder}
+      POSTGRES_DB: ${POSTGRES_DB:-builder}
+    # 宿主机 5432 常被本机 Postgres 占用；默认映射到 5433
+    ports:
+      - "${POSTGRES_PORT:-7103}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-builder} -d ${POSTGRES_DB:-builder}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # 可选：容器化跑 Control Plane。默认不启动（profiles），本机开发用 `make api-dev`。
+  api:
+    profiles: ["full"]
+    image: agent-builder/api:local
+    labels:
+      com.agent-builder.top: agent-builder
+      com.agent-builder.group: project-running
+      com.agent-builder.stack: infra
+      com.agent-builder.component: api
+    build:
+      context: ../../apps/api
+      dockerfile: Dockerfile
+    container_name: agent-builder-project-api
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-builder}:${POSTGRES_PASSWORD:-builder}@postgres:5432/${POSTGRES_DB:-builder}
+      REDIS_URL: redis://redis:6379/0
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:7100}
+      CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:-}
+      WORKSPACES_ROOT: /app/workspaces
+      AGENT_TEMPLATE_PATH: /agent-template-min
+      BUILDER_URL: http://builder:4100
+      AEGRA_DOCKER_NETWORK: agent-builder_default
+      LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+    ports:
+      - "${API_PORT:-7101}:8010"
+    volumes:
+      - workspaces:/app/workspaces
+      - ../../agent-template-min:/agent-template-min:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      builder:
+        condition: service_started
+
+  # 前端静态资源（VITE_API_BASE_URL 在构建时注入）
+  web:
+    profiles: ["full"]
+    image: agent-builder/web:local
+    labels:
+      com.agent-builder.top: agent-builder
+      com.agent-builder.group: project-running
+      com.agent-builder.stack: infra
+      com.agent-builder.component: web
+    build:
+      context: ../..
+      dockerfile: apps/web/Dockerfile
+      args:
+        VITE_API_BASE_URL: ${PUBLIC_API_BASE:-http://localhost:7101/api}
+    container_name: agent-builder-project-web
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-7100}:80"
+    depends_on:
+      - api
+
+  # Builder Runtime（OpenCode headless）
+  builder:
+    profiles: ["full"]
+    image: agent-builder/builder:local
+    labels:
+      com.agent-builder.top: agent-builder
+      com.agent-builder.group: project-running
+      com.agent-builder.stack: infra
+      com.agent-builder.component: builder
+    build:
+      context: ../../services/builder
+      dockerfile: Dockerfile
+    container_name: agent-builder-project-builder
+    restart: unless-stopped
+    environment:
+      BUILDER_HOST: 0.0.0.0
+      BUILDER_PORT: 4100
+      BUILDER_ALLOWED_ROOT: /workspaces
+      BUILDER_MODEL: ${BUILDER_MODEL:-}
+      BUILDER_ASSETS: /builder-assets
+      BUILDER_TEMPLATE: /template
+      CONTROL_PLANE_URL: http://api:8010/api
+      CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:7100}
+    ports:
+      - "${BUILDER_PORT:-7102}:4100"
+    volumes:
+      - workspaces:/workspaces
+      - ../../builder-assets:/builder-assets:ro
+      - ../../agent-template-min:/template:ro
+      - ${HOME}/.local/bin/opencode:/usr/local/bin/opencode:ro
+      - ${HOME}/.local/share/opencode:/root/.local/share/opencode
+      - ${HOME}/.config/opencode:/root/.config/opencode:ro
+
+  redis:
+    image: redis:7-alpine
+    container_name: agent-builder-project-redis
+    labels:
+      com.agent-builder.top: agent-builder
+      com.agent-builder.group: project-running
+      com.agent-builder.stack: infra
+      com.agent-builder.component: redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-7104}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata:
+  redisdata:
+  workspaces:

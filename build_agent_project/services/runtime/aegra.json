@@ -1,0 +1,14 @@
+{
+  "dependencies": ["../../agent-template"],
+  "graphs": {
+    "agent": {
+      "path": "../../agent-template/agent/graph.py:graph",
+      "description": "示例 Agent：research 子图 + 订单/物流工具"
+    }
+  },
+  "http": {
+    "cors": {
+      "allow_origins": ["http://localhost:5173"]
+    }
+  }
+}

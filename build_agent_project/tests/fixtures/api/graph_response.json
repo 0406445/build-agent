@@ -1,0 +1,127 @@
+{
+  "agent_version_id": "33333333-3333-4333-8333-333333333333",
+  "graph_json": {
+    "nodes": [
+      {
+        "id": "__end__",
+        "name": "__end__",
+        "type": "end",
+        "parent": null
+      },
+      {
+        "id": "__start__",
+        "name": "__start__",
+        "type": "start",
+        "parent": null
+      },
+      {
+        "id": "agent",
+        "name": "agent",
+        "type": "node",
+        "parent": null
+      },
+      {
+        "id": "research:planner",
+        "name": "planner",
+        "type": "node",
+        "parent": "research"
+      },
+      {
+        "id": "research:searcher",
+        "name": "searcher",
+        "type": "node",
+        "parent": "research"
+      },
+      {
+        "id": "research:summarizer",
+        "name": "summarizer",
+        "type": "node",
+        "parent": "research"
+      },
+      {
+        "id": "tools",
+        "name": "tools",
+        "type": "node",
+        "parent": null
+      },
+      {
+        "id": "research",
+        "name": "research",
+        "type": "subgraph",
+        "parent": null
+      }
+    ],
+    "edges": [
+      {
+        "source": "__start__",
+        "target": "research",
+        "conditional": false,
+        "data": null
+      },
+      {
+        "source": "agent",
+        "target": "__end__",
+        "conditional": true,
+        "data": null
+      },
+      {
+        "source": "agent",
+        "target": "tools",
+        "conditional": true,
+        "data": null
+      },
+      {
+        "source": "research",
+        "target": "agent",
+        "conditional": false,
+        "data": null
+      },
+      {
+        "source": "tools",
+        "target": "agent",
+        "conditional": false,
+        "data": null
+      }
+    ],
+    "subgraphs": {
+      "research": {
+        "nodes": [
+          {
+            "id": "research:planner",
+            "name": "planner",
+            "type": "node",
+            "parent": "research"
+          },
+          {
+            "id": "research:searcher",
+            "name": "searcher",
+            "type": "node",
+            "parent": "research"
+          },
+          {
+            "id": "research:summarizer",
+            "name": "summarizer",
+            "type": "node",
+            "parent": "research"
+          }
+        ],
+        "edges": [
+          {
+            "source": "research:planner",
+            "target": "research:searcher",
+            "conditional": false,
+            "data": null
+          },
+          {
+            "source": "research:searcher",
+            "target": "research:summarizer",
+            "conditional": false,
+            "data": null
+          }
+        ]
+      }
+    }
+  },
+  "mermaid": "---\nconfig:\n  flowchart:\n    curve: linear\n---\ngraph TD;\n\t__start__([<p>__start__</p>]):::first\n\tagent(agent)\n\ttools(tools<hr/><small><em>__tools = order_lookup, logistics_query</em></small>)\n\t__end__([<p>__end__</p>]):::last\n\t__start__ --> research\\3aplanner;\n\tagent -.-> __end__;\n\tagent -.-> tools;\n\tresearch\\3asummarizer --> agent;\n\ttools --> agent;\n\tsubgraph research\n\tresearch\\3aplanner(planner)\n\tresearch\\3asearcher(searcher)\n\tresearch\\3asummarizer(summarizer)\n\tresearch\\3aplanner --> research\\3asearcher;\n\tresearch\\3asearcher --> research\\3asummarizer;\n\tend\n\tclassDef default fill:#f2f0ff,line-height:1.2\n\tclassDef first fill-opacity:0\n\tclassDef last fill:#bfb6fc\n",
+  "hash": "190568a8bdcf7809f13a1679db1bf07f5661270e2a2f894d6e2785472e569b39"
+}

@@ -1,0 +1,112 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: "SFMono-Regular", ui-monospace, SFMono-Regular, Menlo, Monaco,
+    Consolas, monospace;
+}
+
+/*
+ * @theme inline 让 Tailwind 在生成工具类时使用 var() 引用而不是编译时固定值，
+ * 从而支持运行时通过 CSS 变量切换主题（给 <html> 加 .light 类即可）。
+ */
+@theme inline {
+  --color-neutral-50: var(--theme-neutral-50);
+  --color-neutral-100: var(--theme-neutral-100);
+  --color-neutral-200: var(--theme-neutral-200);
+  --color-neutral-300: var(--theme-neutral-300);
+  --color-neutral-400: var(--theme-neutral-400);
+  --color-neutral-500: var(--theme-neutral-500);
+  --color-neutral-600: var(--theme-neutral-600);
+  --color-neutral-700: var(--theme-neutral-700);
+  --color-neutral-800: var(--theme-neutral-800);
+  --color-neutral-900: var(--theme-neutral-900);
+  --color-neutral-950: var(--theme-neutral-950);
+}
+
+/* ── 暗色主题（默认）──────────────────────────────── */
+:root {
+  --theme-neutral-50:  oklch(0.985 0 0);
+  --theme-neutral-100: oklch(0.970 0 0);
+  --theme-neutral-200: oklch(0.925 0 0);
+  --theme-neutral-300: oklch(0.870 0 0);
+  --theme-neutral-400: oklch(0.708 0 0);
+  --theme-neutral-500: oklch(0.556 0 0);
+  --theme-neutral-600: oklch(0.439 0 0);
+  --theme-neutral-700: oklch(0.371 0 0);
+  --theme-neutral-800: oklch(0.269 0 0);
+  --theme-neutral-900: oklch(0.205 0 0);
+  --theme-neutral-950: oklch(0.145 0 0);
+}
+
+/* ── 亮色主题（html.light 生效）──────────────────── */
+:root.light {
+  --theme-neutral-50:  oklch(0.100 0 0);
+  --theme-neutral-100: oklch(0.145 0 0);
+  --theme-neutral-200: oklch(0.220 0 0);
+  --theme-neutral-300: oklch(0.310 0 0);
+  --theme-neutral-400: oklch(0.450 0 0);
+  --theme-neutral-500: oklch(0.580 0 0);
+  --theme-neutral-600: oklch(0.700 0 0);
+  --theme-neutral-700: oklch(0.820 0 0);
+  --theme-neutral-800: oklch(0.900 0 0);
+  --theme-neutral-900: oklch(0.950 0 0);
+  --theme-neutral-950: oklch(0.985 0 0);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-neutral-950 text-neutral-100 antialiased;
+    font-family: var(--font-sans);
+  }
+
+  * {
+    @apply border-neutral-800;
+  }
+
+  ::selection {
+    @apply bg-neutral-700 text-neutral-50;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    @apply rounded-full border-2 border-neutral-950 bg-neutral-800;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    @apply bg-neutral-700;
+  }
+
+  /* 亮色模式下滚动条使用可见的中性色 */
+  :root.light ::-webkit-scrollbar-thumb {
+    border-color: oklch(0.97 0 0);
+    background-color: oklch(0.78 0 0);
+  }
+
+  :root.light ::-webkit-scrollbar-thumb:hover {
+    background-color: oklch(0.68 0 0);
+  }
+
+  .react-flow__attribution {
+    background: transparent;
+  }
+
+  .react-flow__attribution a {
+    color: #404040;
+  }
+}

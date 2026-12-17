@@ -1,0 +1,123 @@
+{
+  "nodes": [
+    {
+      "id": "__start__",
+      "type": "runnable",
+      "data": {
+        "id": [
+          "langgraph",
+          "_internal",
+          "_runnable",
+          "RunnableCallable"
+        ],
+        "name": "__start__"
+      }
+    },
+    {
+      "id": "agent",
+      "type": "runnable",
+      "data": {
+        "id": [
+          "langgraph",
+          "_internal",
+          "_runnable",
+          "RunnableCallable"
+        ],
+        "name": "agent"
+      }
+    },
+    {
+      "id": "tools",
+      "type": "runnable",
+      "data": {
+        "id": [
+          "langgraph",
+          "prebuilt",
+          "tool_node",
+          "ToolNode"
+        ],
+        "name": "tools"
+      },
+      "metadata": {
+        "__tools": [
+          "order_lookup",
+          "logistics_query"
+        ]
+      }
+    },
+    {
+      "id": "__end__"
+    },
+    {
+      "id": "research:planner",
+      "type": "runnable",
+      "data": {
+        "id": [
+          "langgraph",
+          "_internal",
+          "_runnable",
+          "RunnableCallable"
+        ],
+        "name": "research:planner"
+      }
+    },
+    {
+      "id": "research:searcher",
+      "type": "runnable",
+      "data": {
+        "id": [
+          "langgraph",
+          "_internal",
+          "_runnable",
+          "RunnableCallable"
+        ],
+        "name": "research:searcher"
+      }
+    },
+    {
+      "id": "research:summarizer",
+      "type": "runnable",
+      "data": {
+        "id": [
+          "langgraph",
+          "_internal",
+          "_runnable",
+          "RunnableCallable"
+        ],
+        "name": "research:summarizer"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "source": "__start__",
+      "target": "research:planner"
+    },
+    {
+      "source": "agent",
+      "target": "__end__",
+      "conditional": true
+    },
+    {
+      "source": "agent",
+      "target": "tools",
+      "conditional": true
+    },
+    {
+      "source": "research:summarizer",
+      "target": "agent"
+    },
+    {
+      "source": "tools",
+      "target": "agent"
+    },
+    {
+      "source": "research:planner",
+      "target": "research:searcher"
+    },
+    {
+      "source": "research:searcher",
+      "target": "research:summarizer"
+    }
+  ]
+}

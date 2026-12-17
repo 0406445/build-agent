@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+"""Standalone local Agent Builder CLI wrapper.
+
+用法与安装后的 `agentctl-local` 一致；不依赖服务端代码。
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]  # offline/
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from local_agent.cli import main  # noqa: E402
+
+if __name__ == "__main__":
+    raise SystemExit(main(prog=Path(sys.argv[0]).name))
