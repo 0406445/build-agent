@@ -1,0 +1,18 @@
+{
+  "name": "rag-build-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "RAG Studio Build Agent sidecar: OpenCode headless session host.",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}

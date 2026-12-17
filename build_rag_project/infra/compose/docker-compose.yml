@@ -1,0 +1,185 @@
+name: rag-studio
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: rag-studio-postgres
+    labels:
+      com.rag-studio.stack: "rag"
+      com.rag-studio.component: "postgres"
+      com.rag-studio.managed-by: "compose"
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rag}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rag}
+      POSTGRES_DB: ${POSTGRES_DB:-rag}
+    ports:
+      - "${POSTGRES_PORT:-7210}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rag} -d ${POSTGRES_DB:-rag}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    container_name: rag-studio-redis
+    labels:
+      com.rag-studio.stack: "rag"
+      com.rag-studio.component: "redis"
+      com.rag-studio.managed-by: "compose"
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-7211}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # 可选：关键词/混合检索；启用加 --profile search
+  elasticsearch:
+    profiles: ["search"]
+    image: elasticsearch:8.15.0
+    container_name: rag-studio-es
+    labels:
+      com.rag-studio.stack: "rag"
+      com.rag-studio.component: "elasticsearch"
+      com.rag-studio.managed-by: "compose"
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    ports:
+      - "${ES_PORT:-7212}:9200"
+    volumes:
+      - esdata:/usr/share/elasticsearch/data
+
+  # 可选：对象存储；启用加 --profile storage
+  minio:
+    profiles: ["storage"]
+    image: minio/minio:latest
+    container_name: rag-studio-minio
+    labels:
+      com.rag-studio.stack: "rag"
+      com.rag-studio.component: "minio"
+      com.rag-studio.managed-by: "compose"
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minio123}
+    ports:
+      - "${MINIO_PORT:-7213}:9000"
+      - "${MINIO_CONSOLE_PORT:-7214}:9001"
+    volumes:
+      - miniodata:/data
+
+  api:
+    build:
+      context: ../..
+      dockerfile: apps/api/Dockerfile
+    image: rag-studio/api:local
+    container_name: rag-studio-api
+    labels:
+      com.rag-studio.stack: "rag"
+      com.rag-studio.component: "api"
+      com.rag-studio.managed-by: "compose"
+    restart: unless-stopped
+    env_file:
+      # 复用仓库根 .env（LLM_*、EMBEDDING_* 等）；不存在时使用下方默认值
+      - path: ../../.env
+        required: false
+    environment:
+      # 容器内互访地址覆盖 .env 里的 localhost
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-rag}:${POSTGRES_PASSWORD:-rag}@postgres:5432/${POSTGRES_DB:-rag}
+      REDIS_URL: redis://redis:6379/0
+      ES_URL: http://elasticsearch:9200
+      ES_ENABLED: ${ES_ENABLED:-false}
+      MINIO_ENABLED: ${MINIO_ENABLED:-false}
+      MINIO_ENDPOINT: minio:9000
+      UPLOAD_DIR: /app/data/uploads
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:7200}
+      LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://ollama.com}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-v4.1-flash:1017}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-fastembed}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-small-zh-v1.5}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-512}
+      BUILD_AGENT_ENABLED: ${BUILD_AGENT_ENABLED:-true}
+      BUILD_AGENT_URL: http://build_agent:7202
+      BUILD_AGENT_MODEL: ${BUILD_AGENT_MODEL:-}
+      BUILD_AGENT_TOKEN: ${BUILD_AGENT_TOKEN:-}
+    ports:
+      - "${API_PORT:-7201}:7201"
+    volumes:
+      - uploads:/app/data/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # 可选：Build Agent / OpenCode sidecar；启用加 --profile build
+  # 需要宿主机已登录 OpenCode provider（挂载 auth.json / config）。
+  build_agent:
+    profiles: ["build"]
+    build:
+      context: ../..
+      dockerfile: services/build_agent/Dockerfile
+    image: rag-studio/build-agent:local
+    container_name: rag-studio-build-agent
+    labels:
+      com.rag-studio.stack: "rag"
+      com.rag-studio.component: "build-agent"
+      com.rag-studio.managed-by: "compose"
+    restart: unless-stopped
+    environment:
+      BUILD_AGENT_PORT: "7202"
+      RAG_API_URL: http://api:7201/api
+      BUILD_AGENT_MODEL: ${BUILD_AGENT_MODEL:-}
+      BUILD_AGENT_TOKEN: ${BUILD_AGENT_TOKEN:-}
+      BUILD_MAX_RUNTIME_MS: ${BUILD_MAX_RUNTIME_MS:-900000}
+    volumes:
+      - buildworkspaces:/app/data/build-workspaces
+      - ${HOME}/.local/share/opencode/auth.json:/root/.local/share/opencode/auth.json:ro
+      - ${HOME}/.config/opencode:/root/.config/opencode:ro
+    ports:
+      - "${BUILD_AGENT_PORT:-7202}:7202"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ../..
+      dockerfile: apps/web/Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:7201/api}
+    image: rag-studio/web:local
+    container_name: rag-studio-web
+    labels:
+      com.rag-studio.stack: "rag"
+      com.rag-studio.component: "web"
+      com.rag-studio.managed-by: "compose"
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-7200}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  redisdata:
+  esdata:
+  miniodata:
+  uploads:
+  buildworkspaces:

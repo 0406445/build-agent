@@ -1,0 +1,36 @@
+.env
+.env.local
+!.env.example
+
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+dist/
+*.egg-info/
+
+data/uploads/*
+!data/uploads/.gitkeep
+data/build-workspaces/
+data/minio/
+logs/
+.dev/
+*.log
+
+.DS_Store
+.idea/
+.vscode/
+data/sag2/
+data/pageindex/
+data/graph/
+data/*.db
+
+# 本地知识库运行时
+.ragstudio/
+
+
+# PyPI 发布凭据
+.env.publish
+!.env.publish.example

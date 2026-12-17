@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RAG Build Plan",
+  "type": "object",
+  "required": ["version", "goal", "data_profile", "recommendation"],
+  "properties": {
+    "version": { "type": "string", "const": "1" },
+    "goal": { "type": "string" },
+    "data_profile": {
+      "type": "object",
+      "required": ["root", "total_files", "total_mb", "language", "data_shape", "signals"],
+      "properties": {
+        "root": { "type": "string" },
+        "total_files": { "type": "integer" },
+        "total_mb": { "type": "number" },
+        "language": { "type": "string" },
+        "data_shape": { "type": "string" },
+        "attachment_ratio": { "type": "number" },
+        "signals": { "type": "object" }
+      }
+    },
+    "recommendation": {
+      "type": "object",
+      "required": ["kb_type", "confidence", "components", "engines"],
+      "properties": {
+        "kb_type": {
+          "type": "string",
+          "enum": [
+            "faq_qa",
+            "task_playbook",
+            "case_memory",
+            "document_manual",
+            "policy_rules",
+            "table_records",
+            "graph_entities",
+            "hybrid_task"
+          ]
+        },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "reason": { "type": "array", "items": { "type": "string" } },
+        "components": { "type": "array" },
+        "engines": { "type": "array", "items": { "type": "string" } },
+        "optional_engines": { "type": "array", "items": { "type": "string" } },
+        "chunking": { "type": "object" },
+        "metadata": { "type": "array", "items": { "type": "string" } },
+        "risks": { "type": "array", "items": { "type": "string" } },
+        "eval_queries": { "type": "array", "items": { "type": "string" } },
+        "next_steps": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

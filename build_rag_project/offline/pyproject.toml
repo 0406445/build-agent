@@ -1,0 +1,53 @@
+[project]
+name = "ragstudio-offline"
+version = "0.1.2"
+description = "Local-first knowledge base CLI: SQLite FTS5 + optional embeddings + bundle push to RAG Studio"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "UNLICENSED" }
+authors = [{ name = "RAG Studio" }]
+keywords = ["rag", "knowledge-base", "cli", "sqlite", "fts5", "local-first"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Text Processing :: Indexing",
+  "Environment :: Console",
+]
+dependencies = [
+  "jieba>=0.42",
+  "pypdf>=4.2",
+  "python-docx>=1.1",
+  "openpyxl>=3.1",
+  "python-pptx>=0.6.21",
+]
+
+[project.optional-dependencies]
+embed = ["fastembed>=0.4"]
+test = ["pytest>=8", "httpx>=0.27"]
+all = ["fastembed>=0.4"]
+
+[project.scripts]
+ragctl-local = "local_kb.cli:main"
+ragstudio-local = "local_kb.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["local_kb"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "local_kb",
+  "tests",
+  "skills",
+  "docs",
+  "README.md",
+  "scripts/publish.sh",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

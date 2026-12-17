@@ -1,0 +1,1024 @@
+#!/usr/bin/env python3
+"""ragctl — RAG Studio 构建/调试 CLI（Build Agent 的受控执行面）。
+
+设计目标：
+- 只用 Python 标准库，方便注入 OpenCode build workspace；
+- 每个命令对应一个稳定的平台 API，不鼓励模型直接拼 REST；
+- 破坏性动作（删文档 / 删库 / 生成 Agent Key）必须 `--confirm`；
+- 默认给人看，`--json` 给 Agent / 脚本看。
+
+环境变量：
+    RAG_API_URL             默认 http://localhost:7201/api
+    RAG_API_KEY             可选，Agent 接口的 X-API-Key
+    RAG_KB_ID               默认知识库
+    RAG_BUILD_SESSION_ID    默认 Build 会话
+    RAGCTL_JSON=1           等价于 --json
+"""
+
+from __future__ import annotations
+
+import argparse
+import http.client
+import json
+import mimetypes
+import os
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from pathlib import Path
+from typing import Any
+
+# 本地模式：offline/ 与 API 共用仓库，不依赖服务端
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_OFFLINE_ROOT = _REPO_ROOT / "offline"
+if str(_OFFLINE_ROOT) not in sys.path:
+    sys.path.insert(0, str(_OFFLINE_ROOT))
+
+API_URL = os.environ.get("RAG_API_URL", "http://localhost:7201/api").rstrip("/")
+API_KEY = os.environ.get("RAG_API_KEY", "")
+DEFAULT_KB = os.environ.get("RAG_KB_ID", "")
+DEFAULT_SESSION = os.environ.get("RAG_BUILD_SESSION_ID", "")
+JSON_MODE = os.environ.get("RAGCTL_JSON") == "1"
+
+STATUS_ICON = {
+    "done": "✓",
+    "skipped": "⤼",
+    "running": "…",
+    "pending": "○",
+    "blocked": "⊘",
+    "failed": "✗",
+}
+STATUS_COLOR = {
+    "done": "\033[32m",
+    "running": "\033[36m",
+    "pending": "\033[33m",
+    "blocked": "\033[90m",
+    "failed": "\033[31m",
+    "skipped": "\033[90m",
+}
+RESET = "\033[0m"
+
+
+class CliError(Exception):
+    def __init__(self, message: str, code: str = "ERROR", status: int = 1, details: Any = None):
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.status = status
+        self.details = details
+
+
+def _headers(content_type: str | None = None) -> dict[str, str]:
+    headers = {"Accept": "application/json"}
+    if content_type:
+        headers["Content-Type"] = content_type
+    if API_KEY:
+        headers["X-API-Key"] = API_KEY
+    return headers
+
+
+def request(
+    method: str,
+    path: str,
+    *,
+    body: Any = None,
+    params: dict[str, Any] | None = None,
+    raw: bool = False,
+) -> Any:
+    url = f"{API_URL}{path}"
+    if params:
+        clean = {key: value for key, value in params.items() if value is not None}
+        if clean:
+            url += "?" + urllib.parse.urlencode(clean, doseq=True)
+    data = None
+    headers = _headers()
+    if body is not None:
+        data = json.dumps(body, ensure_ascii=False).encode()
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=180) as response:
+            payload = response.read()
+            if raw:
+                return payload
+            if not payload:
+                return None
+            content_type = response.headers.get("content-type", "")
+            if "event-stream" in content_type:
+                return payload.decode("utf-8", "replace")
+            return json.loads(payload)
+    except urllib.error.HTTPError as exc:
+        payload = exc.read()
+        try:
+            detail = json.loads(payload)
+        except Exception:
+            detail = {"error": {"message": payload.decode("utf-8", "replace")}}
+        error = detail.get("error", {}) if isinstance(detail, dict) else {}
+        code = str(error.get("code") or f"HTTP_{exc.code}")
+        message = str(error.get("message") or payload[:300])
+        if exc.code == 409 and code == "CONFIRM_REQUIRED":
+            raise CliError(
+                "该动作需要显式确认：重新执行并加 --confirm。",
+                code=code,
+                status=2,
+                details=error.get("details"),
+            )
+        raise CliError(message, code=code, status=1, details=error.get("details"))
+    except urllib.error.URLError as exc:
+        raise CliError(f"无法连接 {API_URL}：{exc.reason}", code="UNREACHABLE", status=1)
+
+
+def _upload_request(
+    path: str, field: str, files: list[Path], timeout: float = 1800.0
+) -> dict[str, Any]:
+    """流式 multipart 上传，避免把 1GB 文件整个读进内存。"""
+    boundary = f"----ragctl{uuid.uuid4().hex}"
+    parts: list[tuple[bytes, Path]] = []
+    for file_path in files:
+        if not file_path.exists():
+            raise CliError(f"文件不存在：{file_path}")
+        mime = mimetypes.guess_type(file_path.name)[0] or "application/octet-stream"
+        header = (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="{field}"; filename="{file_path.name}"\r\n'
+            f"Content-Type: {mime}\r\n\r\n"
+        ).encode()
+        parts.append((header, file_path))
+    footer = f"--{boundary}--\r\n".encode()
+    length = (
+        sum(len(header) + file_path.stat().st_size + 2 for header, file_path in parts)
+        + len(footer)
+    )
+
+    parsed = urllib.parse.urlparse(API_URL)
+    connection_class = (
+        http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+    )
+    connection = connection_class(parsed.hostname, parsed.port, timeout=timeout)
+    url_path = f"{parsed.path.rstrip('/')}{path}"
+    try:
+        connection.putrequest("POST", url_path)
+        connection.putheader("Accept", "application/json")
+        connection.putheader("Content-Type", f"multipart/form-data; boundary={boundary}")
+        connection.putheader("Content-Length", str(length))
+        if API_KEY:
+            connection.putheader("X-API-Key", API_KEY)
+        connection.endheaders()
+        for header, file_path in parts:
+            connection.send(header)
+            with file_path.open("rb") as handle:
+                while chunk := handle.read(1024 * 1024):
+                    connection.send(chunk)
+            connection.send(b"\r\n")
+        connection.send(footer)
+        response = connection.getresponse()
+        payload = response.read()
+        if response.status >= 400:
+            try:
+                detail = json.loads(payload).get("error", {})
+            except Exception:
+                detail = {}
+            if response.status == 409:
+                return {
+                    "duplicate": True,
+                    "document_id": (detail.get("details") or {}).get("document_id"),
+                }
+            raise CliError(
+                str(detail.get("message") or payload[:300]),
+                code=str(detail.get("code") or f"HTTP_{response.status}"),
+                status=1,
+                details=detail.get("details"),
+            )
+        return json.loads(payload)
+    finally:
+        connection.close()
+
+
+def upload_file(path: str, kb_id: str) -> dict[str, Any]:
+    return _upload_request(f"/kbs/{kb_id}/documents", "file", [Path(path)], timeout=1800)
+
+
+def upload_batch(paths: list[str], kb_id: str) -> dict[str, Any]:
+    """多文件 / zip 批量上传；zip 由服务端解压。"""
+    return _upload_request(
+        f"/kbs/{kb_id}/documents/batch", "files", [Path(item) for item in paths]
+    )
+
+
+UPLOAD_SUFFIXES = {".md", ".markdown", ".txt", ".pdf", ".docx", ".zip"}
+
+
+def expand_upload_paths(paths: list[str], dirs: list[str]) -> list[str]:
+    files = list(paths)
+    for raw in dirs:
+        root = Path(raw)
+        if not root.is_dir():
+            raise CliError(f"文件夹不存在：{raw}")
+        for item in sorted(root.rglob("*")):
+            if not item.is_file() or item.suffix.lower() not in UPLOAD_SUFFIXES:
+                continue
+            if any(part.startswith(".") for part in item.relative_to(root).parts):
+                continue
+            files.append(str(item))
+    return files
+
+
+def require_kb(args: argparse.Namespace) -> str:
+    kb = args.kb or DEFAULT_KB
+    if not kb:
+        raise CliError("缺少知识库：加 --kb <id> 或设置 RAG_KB_ID。", code="VALIDATION_ERROR")
+    return kb
+
+
+def ensure_session(kb_id: str, args: argparse.Namespace, *, reuse: bool = True) -> str:
+    if args.session or DEFAULT_SESSION:
+        return args.session or DEFAULT_SESSION
+    data = request("POST", f"/kbs/{kb_id}/build-sessions", body={"reuse": reuse})
+    return str(data["id"])
+
+
+def resolve_session(args: argparse.Namespace, *, need_kb: bool = True) -> str:
+    session = args.session or DEFAULT_SESSION
+    if session:
+        return session
+    if not need_kb:
+        raise CliError("缺少 Build 会话：加 --session <id> 或设置 RAG_BUILD_SESSION_ID。")
+    return ensure_session(require_kb(args), args)
+
+
+def print_json(data: Any) -> None:
+    print(json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def output(data: Any, human: str | None = None) -> None:
+    if JSON_MODE or human is None:
+        print_json(data)
+    else:
+        print(human)
+
+
+def status_line(step: dict[str, Any]) -> str:
+    status = step["status"]
+    icon = STATUS_ICON.get(status, "?")
+    color = STATUS_COLOR.get(status, "") if sys.stdout.isatty() else ""
+    title = step["title"]
+    blockers = step.get("blockers") or []
+    suffix = f"  {blockers[0]['message']}" if blockers else ""
+    details = step.get("details") or {}
+    counts = []
+    for key in ("documents", "ready", "chunks", "pending", "approved", "runs", "cases"):
+        if key in details and details[key] not in (None, "", 0, []):
+            counts.append(f"{key}={details[key]}")
+    count_text = f"  ({', '.join(counts)})" if counts else ""
+    return f"  {color}{icon} {step['key']:<11}{RESET} {status:<8} {title}{count_text}{suffix}"
+
+
+def print_status(data: dict[str, Any]) -> None:
+    print(f"KB: {data.get('kb_name')}  [{data.get('status')}]  {data.get('progress')}%  当前：{data.get('current_step')}")
+    for step in data.get("steps", []):
+        print(status_line(step))
+        if step["status"] in ("pending", "running", "blocked", "failed"):
+            for blocker in step.get("blockers", []):
+                print(f"       · {blocker['message']}")
+            action = step.get("next_action")
+            if action:
+                print(f"       → {action['label']}  ({action['tool']})")
+    nxt = data.get("next")
+    if nxt:
+        print(f"\n下一步：{nxt['title']} — {nxt.get('next_action', {}).get('label', '')}")
+
+
+def wait_job(job_id: str, timeout: float = 300.0, quiet: bool = False) -> dict[str, Any]:
+    started = time.monotonic()
+    last = ""
+    while time.monotonic() - started < timeout:
+        job = request("GET", f"/jobs/{job_id}")
+        status = job.get("status")
+        progress = job.get("progress") or {}
+        line = f"{status} {progress.get('stage', '')} {progress.get('percent', '')}%".strip()
+        if line != last and not quiet and not JSON_MODE:
+            print(f"  job {job_id[:8]}  {line}")
+            last = line
+        if status in ("succeeded", "failed", "cancelled"):
+            return job
+        time.sleep(0.5)
+    raise CliError(f"作业 {job_id} 超时（{timeout}s）。", code="TIMEOUT")
+
+
+# --------------------------------------------------------------------------- #
+# 命令实现
+# --------------------------------------------------------------------------- #
+def cmd_kb(args: argparse.Namespace) -> None:
+    if args.action == "list":
+        data = request("GET", "/kbs")
+        output(data, "\n".join(f"{item['id']}  {item['name']}" for item in data))
+    elif args.action == "create":
+        if not args.name:
+            raise CliError("需要 --name", code="VALIDATION_ERROR")
+        data = request("POST", "/kbs", body={"name": args.name, "description": args.description or ""})
+        output(data, f"已创建知识库：{data['id']}  {data['name']}")
+    elif args.action == "get":
+        data = request("GET", f"/kbs/{require_kb(args)}")
+        output(data, f"{data['id']}  {data['name']}  {data.get('description') or ''}")
+    elif args.action == "delete":
+        if not args.confirm:
+            raise CliError("删除知识库需要 --confirm。", code="CONFIRM_REQUIRED", status=2)
+        request("DELETE", f"/kbs/{require_kb(args)}")
+        output({"deleted": args.kb}, f"已删除知识库 {args.kb}")
+    else:
+        raise CliError(f"未知 kb 动作：{args.action}")
+
+
+def cmd_status(args: argparse.Namespace) -> None:
+    kb = require_kb(args)
+    session = ensure_session(kb, args)
+    data = request(
+        "GET",
+        f"/build-sessions/{session}/status",
+        params={"check_health": "true" if args.check_health else "false"},
+    )
+    if JSON_MODE or args.json:
+        print_json(data)
+    else:
+        print_status(data)
+
+
+def cmd_diag(args: argparse.Namespace) -> None:
+    kb = require_kb(args)
+    session = ensure_session(kb, args)
+    data = request("GET", f"/build-sessions/{session}/status", params={"check_health": "true"})
+    docs = request("GET", f"/kbs/{kb}/documents")
+    jobs = request("GET", "/jobs", params={"status": "failed", "limit": 20})
+    findings: list[str] = []
+    failed_docs = [doc for doc in docs if doc.get("status") == "failed"]
+    for doc in failed_docs[:5]:
+        findings.append(f"文档解析失败：{doc['filename']} — {doc.get('error') or '未知错误'}")
+    for job in jobs[:5]:
+        if (job.get("payload") or {}).get("kb_id") == kb:
+            findings.append(f"作业失败：{job['id'][:8]} — {job.get('error') or '未知错误'}")
+    engines = (data.get("stats") or {}).get("engines") or {}
+    for item in engines.get("health", []):
+        if not item.get("ok"):
+            findings.append(f"引擎 {item['engine']} 不健康：{item.get('message') or '未知错误'}")
+    labels = (data.get("stats") or {}).get("labels") or {}
+    if labels.get("pending"):
+        findings.append(f"有 {labels['pending']} 条标注待审核，可能影响评测与召回质量。")
+    retrieval = (data.get("stats") or {}).get("retrieval") or {}
+    if retrieval.get("runs", 0) == 0:
+        findings.append("还没有召回测试；先确认能命中，再评测/发布。")
+    evaluation = (data.get("stats") or {}).get("evaluation") or {}
+    metrics = evaluation.get("last_metrics") or {}
+    if metrics and float(metrics.get("hit", 0)) < 0.6:
+        findings.append(f"最近评测 hit@k={metrics.get('hit')}，偏低：检查切片粒度、引擎与阈值。")
+    agent = (data.get("stats") or {}).get("agent") or {}
+    if agent.get("exists") and not agent.get("has_key"):
+        findings.append("Agent 还没有对外 Key，无法被外部调用。")
+
+    if JSON_MODE or args.json:
+        print_json({"status": data, "findings": findings})
+        return
+    print_status(data)
+    print("\n诊断：")
+    if not findings:
+        print("  ✓ 未发现明确阻塞。")
+    for finding in findings:
+        print(f"  ! {finding}")
+    nxt = data.get("next") or {}
+    if nxt:
+        print(f"\n建议下一步：{nxt.get('title')} — {nxt.get('next_action', {}).get('label', '')}")
+
+
+def cmd_session(args: argparse.Namespace) -> None:
+    if args.action == "create":
+        kb = require_kb(args)
+        data = request("POST", f"/kbs/{kb}/build-sessions", body={"goal": args.goal, "reuse": False})
+        output(data, f"已创建 Build 会话：{data['id']}")
+    elif args.action == "list":
+        kb = require_kb(args)
+        data = request("GET", f"/kbs/{kb}/build-sessions")
+        output(data, "\n".join(f"{item['id']}  {item['status']:<8} {item['current_step']}  {item['goal']}" for item in data))
+    elif args.action == "get":
+        data = request("GET", f"/build-sessions/{resolve_session(args)}")
+        output(data, f"{data['id']}  {data['status']}  {data['current_step']}")
+    else:
+        raise CliError(f"未知 session 动作：{args.action}")
+
+
+def cmd_docs(args: argparse.Namespace) -> None:
+    kb = require_kb(args)
+    if args.action == "list":
+        data = request("GET", f"/kbs/{kb}/documents")
+        human = "\n".join(
+            f"{doc['id']}  {doc['status']:<9} v{doc['version']}  {doc['filename']}"
+            + (f"  ! {doc.get('error')}" if doc.get("error") else "")
+            for doc in data
+        )
+        output(data, human)
+    elif args.action == "get":
+        data = request("GET", f"/documents/{args.doc}")
+        output(data, f"{data['filename']}  {data['status']}  v{data['version']}")
+    elif args.action == "upload":
+        paths = expand_upload_paths(args.file, args.dir)
+        if not paths:
+            raise CliError("没有可上传文件：用 --file 或 --dir。", code="VALIDATION_ERROR")
+        results: list[dict[str, Any]] = []
+        documents: list[dict[str, Any]] = []
+        zips = [item for item in paths if Path(item).suffix.lower() == ".zip"]
+        normal = [item for item in paths if Path(item).suffix.lower() != ".zip"]
+
+        if zips:
+            for start in range(0, len(zips), 50):
+                result = upload_batch(zips[start : start + 50], kb)
+                results.append(result)
+                documents.extend(result.get("documents", []))
+                if not (JSON_MODE or args.json):
+                    print(
+                        f"zip 批量上传：新建 {result.get('created', 0)}，"
+                        f"重复 {result.get('duplicates', 0)}，失败 {result.get('failed', 0)}"
+                    )
+                    for item in result.get("results", []):
+                        if item.get("status") == "failed":
+                            print(f"  ✗ {item['filename']}：{item.get('error')}")
+
+        for path in normal:
+            result = upload_file(path, kb)
+            results.append(result)
+            if result.get("duplicate"):
+                if not (JSON_MODE or args.json):
+                    print(f"重复文件，已存在：{result.get('document_id')}")
+            elif result.get("id"):
+                documents.append(result)
+                if not (JSON_MODE or args.json):
+                    print(f"已上传：{result['id']}  {result['filename']}")
+
+        if args.process:
+            for document in documents:
+                job = request("POST", f"/documents/{document['id']}/process")
+                if not (JSON_MODE or args.json):
+                    print(f"  已排队处理：{job['job_id']}")
+                if args.wait:
+                    wait_job(job["job_id"])
+        if JSON_MODE or args.json:
+            print_json(results)
+    elif args.action == "process":
+        docs = request("GET", f"/kbs/{kb}/documents")
+        if args.doc:
+            docs = [doc for doc in docs if doc["id"] == args.doc]
+        elif not args.all:
+            docs = [doc for doc in docs if doc.get("status") not in ("ready",)]
+        jobs = []
+        for doc in docs:
+            if doc.get("status") == "ready" and not args.force:
+                continue
+            result = request("POST", f"/documents/{doc['id']}/process")
+            jobs.append(result)
+            if not (JSON_MODE or args.json):
+                print(f"已排队：{doc['filename']}  job {result['job_id']}")
+        if args.wait:
+            for item in jobs:
+                wait_job(item["job_id"])
+        if JSON_MODE or args.json:
+            print_json(jobs)
+    elif args.action == "chunks":
+        data = request("GET", f"/documents/{args.doc}/chunks")
+        human = "\n\n".join(
+            f"[{item['ordinal']}] {item['id']}\n{item.get('heading') or ''}\n{item['content'][:400]}"
+            for item in data
+        )
+        output(data, human)
+    elif args.action == "chunk-update":
+        if not args.chunk or args.content is None:
+            raise CliError("需要 --chunk <chunk_id> 和 --content <新内容>", code="VALIDATION_ERROR")
+        data = request("PATCH", f"/chunks/{args.chunk}", body={"content": args.content})
+        output(data, f"切片已更新：{data['id']}（{len(data.get('content') or '')} 字）")
+    elif args.action == "chunk-delete":
+        if not args.chunk:
+            raise CliError("需要 --chunk <chunk_id>", code="VALIDATION_ERROR")
+        if not args.confirm:
+            raise CliError("删除切片需要 --confirm。", code="CONFIRM_REQUIRED", status=2)
+        request("DELETE", f"/chunks/{args.chunk}")
+        output({"deleted": args.chunk}, f"已删除切片 {args.chunk}")
+    elif args.action == "delete":
+        if not args.confirm:
+            raise CliError("删除文档需要 --confirm。", code="CONFIRM_REQUIRED", status=2)
+        request("DELETE", f"/documents/{args.doc}")
+        output({"deleted": args.doc}, f"已删除文档 {args.doc}")
+    else:
+        raise CliError(f"未知 docs 动作：{args.action}")
+
+
+def cmd_jobs(args: argparse.Namespace) -> None:
+    if args.action == "list":
+        data = request("GET", "/jobs", params={"status": args.status, "type": args.type, "limit": args.limit})
+        human = "\n".join(
+            f"{item['id']}  {item['status']:<9} {item['type']}  {(item.get('progress') or {}).get('stage', '')}"
+            for item in data
+        )
+        output(data, human)
+    elif args.action == "get":
+        data = request("GET", f"/jobs/{args.job}")
+        output(data, f"{data['id']}  {data['status']}  {(data.get('progress') or {}).get('percent', 0)}%")
+    elif args.action == "wait":
+        data = wait_job(args.job, timeout=args.timeout)
+        output(data, f"{data['id']}  {data['status']}  {data.get('error') or ''}".strip())
+        if data["status"] == "failed":
+            raise CliError(f"作业失败：{data.get('error')}", code="JOB_FAILED", status=1)
+    else:
+        raise CliError(f"未知 jobs 动作：{args.action}")
+
+
+def cmd_labels(args: argparse.Namespace) -> None:
+    kb = require_kb(args)
+    if args.action == "list":
+        data = request(
+            "GET",
+            "/labels",
+            params={"kb_id": kb, "status": args.status, "target_type": args.target_type, "limit": args.limit},
+        )
+        human = "\n".join(
+            f"{item['id']}  {item['status']:<8} {item['target_type']}/{item['key']}  {str(item.get('value'))[:120]}"
+            for item in data
+        )
+        output(data, human)
+    elif args.action == "auto":
+        if args.doc:
+            data = request("POST", f"/documents/{args.doc}/labels/auto")
+            output(data, f"已为文档生成 {len(data)} 条标注。")
+        else:
+            session = ensure_session(kb, args)
+            data = request(
+                "POST",
+                f"/build-sessions/{session}/steps/labels/run",
+                body={"params": {"max_docs": args.max_docs}},
+            )
+            output(data, data.get("message", "完成"))
+    elif args.action == "qa":
+        data = request("POST", f"/documents/{args.doc}/labels/qa", params={"max_chunks": args.max_chunks})
+        output(data, f"已生成 {len(data)} 条 QA 标注。")
+    elif args.action == "bulk":
+        ids = [item for item in (args.ids or "").split(",") if item]
+        if not ids and args.all:
+            target = args.from_status or "pending"
+            offset = 0
+            while True:
+                page = request(
+                    "GET",
+                    "/labels",
+                    params={"kb_id": kb, "status": target, "limit": 500, "offset": offset},
+                )
+                if not page:
+                    break
+                ids.extend(str(item["id"]) for item in page)
+                if len(page) < 500:
+                    break
+                offset += len(page)
+        if not ids:
+            raise CliError(
+                "需要 --ids（逗号分隔）或 --all（批量处理当前待审核标注）。",
+                code="VALIDATION_ERROR",
+            )
+        data = request("POST", "/labels/bulk", body={"ids": ids, "status": args.status or "approved", "reviewer": args.reviewer})
+        output(data, f"已更新 {data.get('updated', 0)} 条标注为 {data.get('status')}。")
+    elif args.action == "consistency":
+        data = request("GET", "/labels/consistency", params={"kb_id": kb})
+        output(data)
+    else:
+        raise CliError(f"未知 labels 动作：{args.action}")
+
+
+def cmd_engines(args: argparse.Namespace) -> None:
+    kb = require_kb(args)
+    if args.action == "list":
+        data = request("GET", f"/kbs/{kb}/engines")
+        human = "\n".join(f"{item['engine']:<12} enabled={item['enabled']}  {item.get('config')}" for item in data)
+        output(data, human)
+    elif args.action == "set":
+        names = [item.strip() for item in (args.enable or "").split(",") if item.strip()]
+        if not names:
+            raise CliError("需要 --enable pg_bm25,pg_vector", code="VALIDATION_ERROR")
+        body = [{"engine": name, "config": {}, "enabled": True} for name in names]
+        data = request("PUT", f"/kbs/{kb}/engines", body=body)
+        output(data, f"已启用：{', '.join(names)}")
+    elif args.action == "health":
+        data = request("GET", f"/kbs/{kb}/engines/health")
+        human = "\n".join(f"{'✓' if item['ok'] else '✗'} {item['engine']}  {item.get('message', '')}" for item in data)
+        output(data, human or "没有已配置的引擎。")
+    else:
+        raise CliError(f"未知 engines 动作：{args.action}")
+
+
+def cmd_retrieval(args: argparse.Namespace) -> None:
+    kb = require_kb(args)
+    if args.action == "test":
+        body = {
+            "query": args.query,
+            "top_k": args.top_k,
+            "engines": args.engines.split(",") if args.engines else None,
+            "rewrite": not args.no_rewrite,
+            "multi_query": not args.no_multi_query,
+            "hyde": args.hyde,
+            "compression": args.compression,
+            "min_score": args.min_score,
+        }
+        path = f"/kbs/{kb}/retrieval/runs" if args.save else f"/kbs/{kb}/retrieval/test"
+        data = request("POST", path, body=body)
+        stages = data.get("stages") or {}
+        fused = stages.get("fused") or []
+        if JSON_MODE or args.json:
+            print_json(data)
+        else:
+            print(f"query: {data['query']}  latency={data.get('latency_ms')}ms  refused={stages.get('refused')}")
+            for item in fused[: args.top_k]:
+                print(f"  {item.get('score', 0):.4f}  {item['chunk_id']}  {(item.get('content') or '')[:160]}")
+    elif args.action == "runs":
+        data = request("GET", f"/kbs/{kb}/retrieval/runs")
+        human = "\n".join(f"{item['id']}  {item['latency_ms']}ms  {item['query']}" for item in data)
+        output(data, human)
+    else:
+        raise CliError(f"未知 retrieval 动作：{args.action}")
+
+
+def cmd_eval(args: argparse.Namespace) -> None:
+    kb = require_kb(args)
+    if args.action == "sets":
+        data = request("GET", f"/kbs/{kb}/eval-sets")
+        output(data, "\n".join(f"{item['id']}  {item['name']}" for item in data))
+    elif args.action == "show":
+        data = request("GET", f"/eval-sets/{args.set}")
+        output(data)
+    elif args.action == "create":
+        data = request("POST", f"/kbs/{kb}/eval-sets", body={"name": args.name})
+        output(data, f"已创建评测集：{data['id']}")
+    elif args.action == "add-case":
+        data = request(
+            "POST",
+            f"/eval-sets/{args.set}/cases",
+            body={
+                "question": args.question,
+                "expected_chunk_ids": [item for item in (args.expected or "").split(",") if item],
+                "expected_answer": args.answer,
+            },
+        )
+        output(data, f"已添加用例：{data['id']}")
+    elif args.action == "run":
+        if args.set:
+            data = request("POST", f"/eval-sets/{args.set}/run")
+        else:
+            session = ensure_session(kb, args)
+            data = request(
+                "POST",
+                f"/build-sessions/{session}/steps/eval/run",
+                body={"params": {"max_cases": args.max_cases}},
+            )
+            data = data.get("result", data)
+        output(data, f"评测：{data.get('status')}  {json.dumps(data.get('metrics') or {}, ensure_ascii=False)}")
+    else:
+        raise CliError(f"未知 eval 动作：{args.action}")
+
+
+def cmd_agent(args: argparse.Namespace) -> None:
+    kb = require_kb(args)
+    if args.action == "get":
+        data = request("GET", f"/kbs/{kb}/agent")
+        output(data, f"{data['id']}  {data['name']}  key={data.get('api_key_hint') or '未生成'}  quota={data.get('monthly_quota_tokens')}")
+    elif args.action == "publish":
+        if not args.confirm:
+            raise CliError("发布 Agent / 生成 Key 需要 --confirm。", code="CONFIRM_REQUIRED", status=2)
+        session = ensure_session(kb, args)
+        params = {key: getattr(args, key) for key in ("name", "prompt", "model", "top_k", "monthly_quota_tokens", "memory_window") if getattr(args, key) is not None}
+        if args.rotate:
+            params["rotate"] = True
+        data = request(
+            "POST",
+            f"/build-sessions/{session}/steps/agent/run",
+            body={"confirm": True, "params": params},
+        )
+        result = data.get("result", data)
+        if JSON_MODE or args.json:
+            print_json(result)
+        else:
+            print(result.get("message"))
+            if result.get("api_key"):
+                print(f"API Key（只显示一次）：{result['api_key']}")
+    elif args.action == "key":
+        if not args.confirm:
+            raise CliError("生成 Agent Key 需要 --confirm。", code="CONFIRM_REQUIRED", status=2)
+        agent = request("GET", f"/kbs/{kb}/agent")
+        data = request("POST", f"/agents/{agent['id']}/key")
+        output(data, f"API Key（只显示一次）：{data['api_key']}")
+    elif args.action == "patch":
+        agent = request("GET", f"/kbs/{kb}/agent")
+        body = {key: getattr(args, key) for key in ("name", "prompt", "model", "top_k", "monthly_quota_tokens", "memory_window") if getattr(args, key) is not None}
+        data = request("PATCH", f"/agents/{agent['id']}", body=body)
+        output(data, f"已更新 Agent：{data['name']}")
+    elif args.action == "chat":
+        body = {"message": args.question}
+        if args.conversation:
+            body["conversation_id"] = args.conversation
+        # 平台内部验收端点：按 KB 找 Agent，不需要 Agent Key（外部调用仍走 /agents/{id}/chat + X-API-Key）
+        result = request("POST", f"/kbs/{kb}/agent/chat", body=body, raw=True)
+        text = result.decode() if isinstance(result, bytes) else str(result)
+        answer = ""
+        citations: list[Any] = []
+        events: list[tuple[str, Any]] = []
+        metadata: dict[str, Any] = {}
+        done: dict[str, Any] = {}
+        event = "message"
+        data_lines: list[str] = []
+        for line in text.splitlines():
+            if line == "":
+                if data_lines:
+                    raw = "\n".join(data_lines)
+                    try:
+                        payload = json.loads(raw)
+                    except Exception:
+                        payload = raw
+                    events.append((event, payload))
+                    if event == "token" and isinstance(payload, dict):
+                        answer += str(payload.get("delta") or "")
+                    elif event == "citations" and isinstance(payload, list):
+                        citations = payload
+                    elif event == "metadata" and isinstance(payload, dict):
+                        metadata = payload
+                    elif event == "done" and isinstance(payload, dict):
+                        done = payload
+                event, data_lines = "message", []
+            elif line.startswith("event:"):
+                event = line[6:].strip()
+            elif line.startswith("data:"):
+                data_lines.append(line[5:].lstrip())
+        if JSON_MODE or args.json:
+            print_json(
+                {
+                    "answer": answer,
+                    "citations": citations,
+                    "events": [name for name, _ in events],
+                    "metadata": metadata,
+                    "done": done,
+                }
+            )
+        else:
+            print(answer)
+            if citations:
+                print("\n引用：")
+                for item in citations:
+                    print(f"  [{item.get('filename')}] {item.get('snippet', '')[:120]}")
+    else:
+        raise CliError(f"未知 agent 动作：{args.action}")
+
+
+def cmd_step(args: argparse.Namespace) -> None:
+    session = resolve_session(args)
+    if args.action == "run":
+        params = json.loads(args.params) if args.params else {}
+        data = request(
+            "POST",
+            f"/build-sessions/{session}/steps/{args.key}/run",
+            body={"confirm": args.confirm, "params": params},
+        )
+        output(data, data.get("message", "完成"))
+    elif args.action == "skip":
+        data = request("POST", f"/build-sessions/{session}/steps/{args.key}/skip")
+        output(data, f"已跳过 {args.key}")
+    elif args.action == "reset":
+        data = request("POST", f"/build-sessions/{session}/steps/{args.key}/reset")
+        output(data, f"已重置 {args.key}")
+    else:
+        raise CliError(f"未知 step 动作：{args.action}")
+
+
+# --------------------------------------------------------------------------- #
+# argparse
+# --------------------------------------------------------------------------- #
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="ragctl", description="RAG Studio 构建/调试 CLI")
+    parser.add_argument("--api", help="API 根地址（默认 RAG_API_URL）")
+    parser.add_argument("--key", help="Agent API Key（默认 RAG_API_KEY）")
+    parser.add_argument("--kb", help="知识库 ID（默认 RAG_KB_ID）")
+    parser.add_argument("--session", help="Build 会话 ID（默认 RAG_BUILD_SESSION_ID）")
+    parser.add_argument("--json", action="store_true", help="输出 JSON")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("local", help="本地知识库（init/add/build/search/ask/export/push）")
+    sub.add_parser("catalog", help="查看平台支持的 KB 类型与引擎")
+    planner = sub.add_parser("plan", help="扫描数据并生成 Build Plan")
+    planner.add_argument("data")
+    planner.add_argument("--goal", required=True)
+    planner.add_argument("--save")
+
+    p = sub.add_parser("kb", help="知识库")
+    p.add_argument("action", choices=["list", "create", "get", "delete"])
+    p.add_argument("--name")
+    p.add_argument("--description", default="")
+    p.add_argument("--confirm", action="store_true")
+    p.set_defaults(func=cmd_kb)
+
+    p = sub.add_parser("status", help="查看 Build 步骤/阻塞/下一步")
+    p.add_argument("--check-health", action="store_true")
+    p.set_defaults(func=cmd_status)
+
+    p = sub.add_parser("diag", help="诊断解析/切片/标注/引擎/召回/评测/Agent")
+    p.set_defaults(func=cmd_diag)
+
+    p = sub.add_parser("session", help="Build 会话")
+    p.add_argument("action", choices=["create", "list", "get"])
+    p.add_argument("--goal", default="")
+    p.set_defaults(func=cmd_session)
+
+    p = sub.add_parser("docs", help="文档/切片")
+    p.add_argument(
+        "action",
+        choices=["list", "get", "upload", "process", "chunks", "chunk-update", "chunk-delete", "delete"],
+    )
+    p.add_argument("--doc")
+    p.add_argument("--chunk", help="切片 ID（chunk-update / chunk-delete 用）")
+    p.add_argument("--content", help="新切片内容（chunk-update 用）")
+    p.add_argument("--file", action="append", default=[])
+    p.add_argument("--dir", action="append", default=[], help="递归上传文件夹（可重复）")
+    p.add_argument("--all", action="store_true")
+    p.add_argument("--force", action="store_true")
+    p.add_argument("--process", action="store_true", help="上传后立即处理")
+    p.add_argument("--wait", action="store_true", help="等待作业完成")
+    p.add_argument("--confirm", action="store_true")
+    p.set_defaults(func=cmd_docs)
+
+    p = sub.add_parser("jobs", help="作业")
+    p.add_argument("action", choices=["list", "get", "wait"])
+    p.add_argument("--job")
+    p.add_argument("--status")
+    p.add_argument("--type")
+    p.add_argument("--limit", type=int, default=20)
+    p.add_argument("--timeout", type=float, default=300.0)
+    p.set_defaults(func=cmd_jobs)
+
+    p = sub.add_parser("labels", help="标注")
+    p.add_argument("action", choices=["list", "auto", "qa", "bulk", "consistency"])
+    p.add_argument("--doc")
+    p.add_argument("--status")
+    p.add_argument("--all", action="store_true", help="bulk 时批量处理全部待审核标注")
+    p.add_argument("--from-status", dest="from_status", default="pending")
+    p.add_argument("--target-type", dest="target_type")
+    p.add_argument("--limit", type=int, default=50)
+    p.add_argument("--ids")
+    p.add_argument("--reviewer", default="ragctl")
+    p.add_argument("--max-docs", dest="max_docs", type=int, default=3)
+    p.add_argument("--max-chunks", dest="max_chunks", type=int, default=20)
+    p.set_defaults(func=cmd_labels)
+
+    p = sub.add_parser("engines", help="引擎")
+    p.add_argument("action", choices=["list", "set", "health"])
+    p.add_argument("--enable")
+    p.set_defaults(func=cmd_engines)
+
+    p = sub.add_parser("retrieval", help="召回测试")
+    p.add_argument("action", choices=["test", "runs"])
+    p.add_argument("--query")
+    p.add_argument("--top-k", dest="top_k", type=int, default=8)
+    p.add_argument("--engines")
+    p.add_argument("--no-rewrite", action="store_true")
+    p.add_argument("--no-multi-query", action="store_true")
+    p.add_argument("--hyde", action="store_true")
+    p.add_argument("--compression", action="store_true")
+    p.add_argument("--min-score", dest="min_score", type=float, default=0.0)
+    p.add_argument(
+        "--save",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="保存为 retrieval_run（默认保存，--no-save 仅探针不落库）",
+    )
+    p.set_defaults(func=cmd_retrieval)
+
+    p = sub.add_parser("eval", help="评测")
+    p.add_argument("action", choices=["sets", "show", "create", "add-case", "run"])
+    p.add_argument("--set")
+    p.add_argument("--name", default="自动评测集")
+    p.add_argument("--question")
+    p.add_argument("--expected")
+    p.add_argument("--answer")
+    p.add_argument("--max-cases", dest="max_cases", type=int, default=5)
+    p.set_defaults(func=cmd_eval)
+
+    p = sub.add_parser("agent", help="Agent")
+    p.add_argument("action", choices=["get", "publish", "key", "patch", "chat"])
+    p.add_argument("--confirm", action="store_true")
+    p.add_argument("--rotate", action="store_true")
+    p.add_argument("--prompt")
+    p.add_argument("--model")
+    p.add_argument("--top-k", dest="top_k", type=int)
+    p.add_argument("--monthly-quota-tokens", dest="monthly_quota_tokens", type=int)
+    p.add_argument("--memory-window", dest="memory_window", type=int)
+    p.add_argument("--name")
+    p.add_argument("--question")
+    p.add_argument("--conversation")
+    p.set_defaults(func=cmd_agent)
+
+    p = sub.add_parser("step", help="执行/跳过/重置 Build 步骤")
+    p.add_argument("action", choices=["run", "skip", "reset"])
+    p.add_argument("--key", required=True)
+    p.add_argument("--confirm", action="store_true")
+    p.add_argument("--params", help="JSON 参数，例如 '{\"query\":\"退款多久到账\"}'")
+    p.set_defaults(func=cmd_step)
+
+    return parser
+
+
+def _command_index(argv: list[str]) -> int:
+    """找到第一个子命令 token 的下标，跳过全局值参数（--api/--key/--kb/--session）与开关。"""
+    value_flags = {"--api", "--key", "--kb", "--session"}
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        if token in value_flags:
+            index += 2
+            continue
+        if any(token.startswith(flag + "=") for flag in value_flags):
+            index += 1
+            continue
+        if token.startswith("-"):
+            index += 1
+            continue
+        return index
+    return -1
+
+
+def main(argv: list[str] | None = None) -> int:
+    global API_URL, API_KEY, JSON_MODE
+    argv = list(sys.argv[1:] if argv is None else argv)
+
+    # 本地/规划命令委托给 offline/local_kb
+    cmd_index = _command_index(argv)
+    first = argv[cmd_index] if cmd_index >= 0 else ""
+    if first in ("catalog", "plan", "local"):
+        local_args = argv[cmd_index + 1 :] if first == "local" else argv[cmd_index:]
+        if "--json" in argv[:cmd_index] and "--json" not in local_args:
+            local_args.append("--json")
+        from local_kb.cli import main as local_main
+
+        return local_main(local_args, prog="ragctl local" if first == "local" else "ragctl")
+    # 允许全局参数放在子命令后面（例如 `ragctl status --json --kb ...`）
+    value_flags = {"--api", "--key", "--kb", "--session"}
+    moved: list[str] = []
+    rest: list[str] = []
+    index = 0
+    seen_command = False
+    while index < len(argv):
+        arg = argv[index]
+        if arg == "--json":
+            moved.append(arg)
+            index += 1
+            continue
+        if arg in value_flags:
+            # step 子命令也有 --key（步骤名），此时保留给子命令
+            if arg == "--key" and seen_command and rest and rest[0] == "step":
+                rest.append(arg)
+                if index + 1 < len(argv):
+                    rest.append(argv[index + 1])
+                    index += 2
+                else:
+                    index += 1
+                continue
+            moved.append(arg)
+            if index + 1 < len(argv):
+                moved.append(argv[index + 1])
+                index += 2
+            else:
+                index += 1
+            continue
+        if any(arg.startswith(flag + "=") for flag in value_flags):
+            moved.append(arg)
+            index += 1
+            continue
+        if not arg.startswith("-"):
+            seen_command = True
+        rest.append(arg)
+        index += 1
+    argv = moved + rest
+
+    args = build_parser().parse_args(argv)
+    if args.api:
+        API_URL = args.api.rstrip("/")
+    if args.key:
+        API_KEY = args.key
+    if args.json:
+        JSON_MODE = True
+    try:
+        args.func(args)
+        return 0
+    except CliError as exc:
+        payload = {"error": {"code": exc.code, "message": exc.message}}
+        if exc.details:
+            payload["error"]["details"] = exc.details
+        if JSON_MODE:
+            print_json(payload)
+        else:
+            print(f"错误[{exc.code}]：{exc.message}", file=sys.stderr)
+            if exc.details:
+                print(json.dumps(exc.details, ensure_ascii=False, indent=2), file=sys.stderr)
+        return exc.status
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
