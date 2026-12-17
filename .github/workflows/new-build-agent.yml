@@ -1,0 +1,70 @@
+name: agent-builder
+
+on:
+  push:
+    paths:
+      - "build_agent_project/**"
+      - ".github/workflows/new-build-agent.yml"
+  pull_request:
+    paths:
+      - "build_agent_project/**"
+      - ".github/workflows/new-build-agent.yml"
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: builder
+          POSTGRES_PASSWORD: builder
+          POSTGRES_DB: builder
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U builder"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    defaults:
+      run:
+        working-directory: build_agent_project/apps/api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --dev
+      - run: uv run python -c "import app.main"
+      - run: uv run ruff check --select E9,F63,F7,F82 app
+      - name: create test database
+        run: |
+          PGPASSWORD=builder psql -h localhost -p 5433 -U builder -d builder \
+            -c "CREATE DATABASE builder_test"
+      - run: uv run pytest ../../tests/api -q
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: build_agent_project/apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: build_agent_project/apps/web/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  template:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: build_agent_project/agent-template
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+      - run: uv run python -c "from agent.graph import graph; print(len(graph.get_graph(xray=True).to_json()['nodes']))"
+      - run: uv run python scripts/smoke.py

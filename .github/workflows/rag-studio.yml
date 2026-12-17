@@ -1,0 +1,98 @@
+name: rag-studio
+
+on:
+  push:
+    paths:
+      - "build_rag_project/**"
+      - ".github/workflows/rag-studio.yml"
+  pull_request:
+    paths:
+      - "build_rag_project/**"
+      - ".github/workflows/rag-studio.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: rag-studio-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: api (ruff + import)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: build_rag_project/apps/api
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.8.3"
+          enable-cache: true
+          cache-dependency-glob: "build_rag_project/apps/api/uv.lock"
+
+      - name: Install dependencies
+        run: uv sync --dev --frozen
+
+      - name: Lint (pyflakes 级别错误)
+        run: uv run ruff check --select E9,F63,F7,F82 app
+
+      - name: Import check
+        run: uv run python -c "import app.main; print('import ok')"
+
+      - name: Lint offline local_kb
+        run: uv run ruff check --select E9,F63,F7,F82 ../../offline/local_kb
+
+      - name: Local KB smoke
+        run: uv run pytest ../../offline/tests/test_local_kb.py ../../offline/tests/test_plan.py -q
+
+  web:
+    name: web (build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: build_rag_project/apps/web
+    env:
+      VITE_API_BASE_URL: http://localhost:7201/api
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: build_rag_project/apps/web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+  build-agent:
+    name: build agent (typecheck)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: build_rag_project/services/build_agent
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: build_rag_project/services/build_agent/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build

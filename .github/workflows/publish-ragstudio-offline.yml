@@ -1,0 +1,46 @@
+name: publish-ragstudio-offline
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "ragstudio-offline-v*"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    name: build + publish PyPI
+    runs-on: ubuntu-latest
+    environment: pypi
+    env:
+      PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+    defaults:
+      run:
+        working-directory: build_rag_project/offline
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.8.3"
+          enable-cache: true
+
+      - name: Local tests
+        run: uv run --with pytest pytest tests/test_local_kb.py tests/test_plan.py -q
+
+      - name: Build
+        run: uv build
+
+      - name: Check metadata
+        run: uvx twine check dist/*
+
+      - name: Publish (token)
+        if: ${{ env.PYPI_API_TOKEN != '' }}
+        run: uv publish dist/* --token "$PYPI_API_TOKEN"
+
+      - name: Publish (trusted publishing)
+        if: ${{ env.PYPI_API_TOKEN == '' }}
+        run: uv publish dist/* --trusted-publishing always

@@ -1,0 +1,38 @@
+# OS / editor
+.DS_Store
+**/.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Secrets / local env
+.env
+.env.*
+!.env.example
+!.env.publish.example
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.publish.example
+
+# Dependencies / caches / build outputs
+**/__pycache__/
+**/*.py[cod]
+**/.venv/
+**/venv/
+**/.pytest_cache/
+**/.ruff_cache/
+**/.mypy_cache/
+**/node_modules/
+**/.vite/
+**/dist/
+**/.dev/
+*.log
+
+# Runtime data
+**/workspaces/
+**/logs/
+build_rag_project/apps/api/data/
+
+# Local generated agent workspace (created by Agent Builder at runtime)
+/ufde-csr-agent/
