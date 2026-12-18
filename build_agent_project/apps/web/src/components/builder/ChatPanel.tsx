@@ -78,6 +78,7 @@ interface ChatPanelProps {
   onTestIntent?: () => void
   injectedMessage?: { id: number; content: string } | null
   onSelfTest?: (payload: BuilderSelfTestData) => void
+  onTasksChanged?: () => void
 }
 
 let localSeq = 0
@@ -93,6 +94,7 @@ export function ChatPanel({
   onTestIntent,
   injectedMessage,
   onSelfTest,
+  onTasksChanged,
 }: ChatPanelProps) {
   const lastInjectedRef = useRef<number | null>(null)
   const { store, state } = useBuilderChat(agentId)
@@ -244,13 +246,15 @@ export function ChatPanel({
     if (!store) return
     store.updateMessages((prev) => {
       if (prev.some((message) => message.id === id)) return prev
+      const now = new Date().toISOString()
       return [
         ...prev,
         {
           id,
           role: 'assistant',
           content: '',
-          createdAt: new Date().toISOString(),
+          createdAt: now,
+          startedAt: now,
           streaming: true,
         },
       ]
@@ -362,6 +366,10 @@ export function ChatPanel({
         }
         return true
       }
+      case 'tasks_updated': {
+        onTasksChanged?.()
+        return true
+      }
       case 'usage': {
         const usage = parseUsageData(event.data)
         if (!usage) return true
@@ -389,7 +397,15 @@ export function ChatPanel({
         const diff = parseDraftDiff(data?.diff)
         store.set({ lastDiff: diff })
         if (data?.error) store.set({ streamError: data.error })
-        const currentAssistantId = store.getSnapshot().assistantId
+        const snapshot = store.getSnapshot()
+        const currentAssistantId =
+          snapshot.assistantId ??
+          [...snapshot.messages]
+            .reverse()
+            .find(
+              (message) => message.role === 'assistant' && message.streaming,
+            )?.id ??
+          null
         if (currentAssistantId) {
           const completedAt = data?.completed_at ?? new Date().toISOString()
           const codeChanged = Boolean(data?.code_changed)
@@ -397,6 +413,8 @@ export function ChatPanel({
             updateMessage(prev, currentAssistantId, (message) => ({
               ...message,
               createdAt: completedAt,
+              startedAt: message.startedAt ?? message.createdAt,
+              streaming: false,
               ...(codeChanged ? { codeChanged: true } : {}),
             })),
           )
@@ -706,7 +724,14 @@ export function ChatPanel({
 
   function markAssistantDone() {
     if (!store) return
-    const id = store.getSnapshot().assistantId
+    const snapshot = store.getSnapshot()
+    const id =
+      snapshot.assistantId ??
+      [...snapshot.messages]
+        .reverse()
+        .find((message) => message.role === 'assistant' && message.streaming)
+        ?.id ??
+      null
     if (!id) return
     store.updateMessages((prev) =>
       updateMessage(prev, id, (message) => ({
@@ -1204,6 +1229,7 @@ function MessageItem({
             <span>{isUser ? '你' : 'Builder'}</span>
             <MessageTime
               value={message.createdAt}
+              startedAt={message.startedAt}
               streaming={Boolean(message.streaming) && !isUser}
               isUser={isUser}
             />
@@ -1612,10 +1638,12 @@ function ToolPayload({ label, value }: { label: string; value: unknown }) {
 
 function MessageTime({
   value,
+  startedAt,
   streaming,
   isUser,
 }: {
   value?: string
+  startedAt?: string
   streaming?: boolean
   isUser?: boolean
 }) {
@@ -1632,9 +1660,23 @@ function MessageTime({
   const colorClass = isUser ? 'text-neutral-500' : 'text-neutral-600'
 
   if (!streaming) {
+    const endMs = new Date(value).getTime()
+    const startMs = startedAt ? new Date(startedAt).getTime() : Number.NaN
+    const duration =
+      !isUser && Number.isFinite(startMs) && Number.isFinite(endMs)
+        ? Math.max(0, endMs - startMs)
+        : null
     return (
-      <span className={cn('font-mono font-normal', colorClass)}>
-        {formatMessageTime(value)}
+      <span
+        className={cn('inline-flex items-center gap-1 font-mono font-normal', colorClass)}
+        title={isUser ? '发送时间' : '回复结束时间'}
+      >
+        <span>{formatMessageTime(value, { seconds: true })}</span>
+        {duration !== null ? (
+          <span className="text-neutral-600">
+            · 用时 {formatElapsedMs(duration)}
+          </span>
+        ) : null}
       </span>
     )
   }
@@ -1642,27 +1684,31 @@ function MessageTime({
   return (
     <span
       className={cn('inline-flex items-center gap-1 font-mono font-normal', colorClass)}
-      title={`开始于 ${formatMessageTime(value)}`}
+      title={`开始于 ${formatMessageTime(value, { seconds: true })}`}
     >
-      <span>{formatMessageTime(value)}</span>
+      <span>{formatMessageTime(value, { seconds: true })}</span>
       <span className="text-emerald-400/80">
-        · 已运行 {formatElapsed(value, now)}
+        · 回复中 已用时 {formatElapsed(value, now)}
       </span>
     </span>
   )
 }
 
-function formatElapsed(startValue: string | undefined, nowMs: number): string {
-  if (!startValue) return '00:00'
-  const start = new Date(startValue).getTime()
-  if (Number.isNaN(start)) return '00:00'
-  const totalSeconds = Math.max(0, Math.floor((nowMs - start) / 1000))
+function formatElapsedMs(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000))
   const hours = Math.floor(totalSeconds / 3600)
   const minutes = Math.floor((totalSeconds % 3600) / 60)
   const seconds = totalSeconds % 60
   const pad = (value: number) => String(value).padStart(2, '0')
   if (hours > 0) return `${hours}:${pad(minutes)}:${pad(seconds)}`
   return `${pad(minutes)}:${pad(seconds)}`
+}
+
+function formatElapsed(startValue: string | undefined, nowMs: number): string {
+  if (!startValue) return '00:00'
+  const start = new Date(startValue).getTime()
+  if (Number.isNaN(start)) return '00:00'
+  return formatElapsedMs(nowMs - start)
 }
 
 function StreamingBubble() {
@@ -1683,7 +1729,7 @@ function StreamingBubble() {
         <p className="mb-0.5 flex items-center gap-1.5 text-[10px] font-medium text-neutral-500">
           <span>Builder</span>
           <span className="font-mono font-normal text-neutral-600">
-            {formatMessageTime(startedAt)}
+            {formatMessageTime(startedAt, { seconds: true })}
           </span>
         </p>
         <p className="flex items-center gap-1.5 text-xs text-neutral-400">

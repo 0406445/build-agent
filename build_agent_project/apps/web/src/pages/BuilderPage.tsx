@@ -807,6 +807,7 @@ export function BuilderPage() {
               setSelfTest(payload)
               setSelfTestUnseen(true)
             }}
+            onTasksChanged={() => setTasksReloadToken((token) => token + 1)}
             injectedMessage={chatInjection}
           />
         </div>

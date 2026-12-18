@@ -500,6 +500,10 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
             output: truncate(state.output),
           });
         }
+        // Builder 调用 tasks 脚本更新任务表时，通知前端立即刷新任务面板
+        if (/(?:^|&&|;|\|\|)\s*node\s+[^\n]*platform_tasks\.mjs/.test(command)) {
+          sse(res, "tasks_updated", { status: state.status, at: Date.now() });
+        }
       } else if (type === "step_finish") {
         const stepCost = typeof event.part === "object" ? Number((part.cost as number) ?? 0) : 0;
         const stepTokens = Number(((part.tokens as Json)?.output as number) ?? 0);

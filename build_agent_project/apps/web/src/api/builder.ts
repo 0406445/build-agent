@@ -93,6 +93,7 @@ export type BuilderStreamEvent =
   | { event: 'text'; data: { delta: string } }
   | { event: 'tool'; data: BuilderToolData }
   | { event: 'self_test'; data: BuilderSelfTestData }
+  | { event: 'tasks_updated'; data: { status?: string; at?: number } }
   | { event: 'usage'; data: BuilderUsageData }
   | { event: 'error'; data: { code: string; message: string } }
   | { event: 'done'; data: BuilderDoneData }

@@ -16,6 +16,8 @@ export interface ChatMessage {
   role: ChatRole
   content: string
   createdAt?: string
+  /** 流式回复开始时间；完成后 createdAt 为结束时间，可用它计算耗时。 */
+  startedAt?: string
   attachments?: string[]
   tools?: BuilderToolEvent[]
   usage?: BuilderUsageData

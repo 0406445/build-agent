@@ -20,5 +20,7 @@ export interface TaskList {
 }
 
 export function listTasks(agentId: string): Promise<TaskList> {
-  return apiGet<TaskList>(`/agents/${encodeURIComponent(agentId)}/tasks`)
+  return apiGet<TaskList>(`/agents/${encodeURIComponent(agentId)}/tasks`, {
+    cache: 'no-store',
+  })
 }

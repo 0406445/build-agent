@@ -20,6 +20,7 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { formatDateTime } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 interface GatePanelProps {
   agentId?: string
@@ -237,6 +238,11 @@ const TASK_ORDER: Record<TaskStatus, number> = {
   done: 3,
 }
 
+function taskUpdatedMs(task: AgentTask): number {
+  const value = Date.parse(task.updated_at)
+  return Number.isNaN(value) ? 0 : value
+}
+
 function TasksCard({
   agentId,
   reloadToken,
@@ -259,36 +265,47 @@ function TasksCard({
       return
     }
     let cancelled = false
-    setLoading(true)
-    setError(null)
-    listTasks(agentId)
-      .then((data) => {
+    const currentAgentId = agentId
+    async function fetchTasks(showLoading: boolean) {
+      if (showLoading) setLoading(true)
+      try {
+        const data = await listTasks(currentAgentId)
         if (!cancelled) {
           setItems(data.items)
           setArchived(data.archived ?? [])
+          setError(null)
         }
-      })
-      .catch((err: unknown) => {
+      } catch (err: unknown) {
         if (!cancelled) setError(getErrorMessage(err))
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
+      } finally {
+        if (!cancelled && showLoading) setLoading(false)
+      }
+    }
+    void fetchTasks(items.length === 0)
+    // SSE 事件之外再加兜底轮询：保证 Builder 脚本更新任务表后页面一定能刷到
+    const timer = window.setInterval(() => void fetchTasks(false), 3000)
     return () => {
       cancelled = true
+      window.clearInterval(timer)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentId, reloadToken, localToken])
 
-  const sorted = items
-    .map((item, index) => ({ item, index }))
-    .sort(
-      (a, b) =>
-        TASK_ORDER[a.item.status] - TASK_ORDER[b.item.status] ||
-        a.index - b.index,
-    )
-    .map(({ item }) => item)
-  const doneCount = items.filter((item) => item.status === 'done').length
+  const sorted = [...items].sort((a, b) => {
+    const statusDiff = TASK_ORDER[a.status] - TASK_ORDER[b.status]
+    if (statusDiff !== 0) return statusDiff
+    return taskUpdatedMs(b) - taskUpdatedMs(a)
+  })
+  const groups = (['doing', 'todo', 'blocked', 'done'] as TaskStatus[])
+    .map((status) => ({
+      status,
+      meta: TASK_STATUS_META[status],
+      tasks: sorted.filter((task) => task.status === status),
+    }))
+    .filter((group) => group.tasks.length > 0)
+  const doingCount = items.filter((item) => item.status === 'doing').length
   const todoCount = items.filter((item) => item.status === 'todo').length
+  const doneCount = items.filter((item) => item.status === 'done').length
   const todoFull = todoCount >= 10
 
   return (
@@ -300,14 +317,17 @@ function TasksCard({
           </div>
           <CardTitle>任务表</CardTitle>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
+          {doingCount > 0 ? (
+            <Badge variant="warning">在做 {doingCount}</Badge>
+          ) : null}
           {items.length > 0 ? (
             <Badge variant={todoFull ? 'warning' : 'secondary'}>
               待做 {todoCount}/10
             </Badge>
           ) : null}
           {doneCount > 0 ? (
-            <Badge variant="success">已完成 {doneCount}</Badge>
+            <Badge variant="success">最近完成 {doneCount}/5</Badge>
           ) : null}
           <Button
             variant="ghost"
@@ -323,7 +343,7 @@ function TasksCard({
 
       <CardContent className="space-y-2 px-4 pb-4">
         <p className="text-[10px] leading-4 text-neutral-600">
-          由 Builder 在对话中自动维护，只读。改代码前必须先进入任务表；待做上限 10 条，已完成保留最近 5 条，更早自动归档。
+          由 Builder 在对话中自动维护，只读；调用 platform_tasks 后实时刷新。改代码前必须先进入任务表；待做上限 10 条，最近完成保留 5 条，更早自动归档。
         </p>
         {todoFull ? (
           <div className="rounded-md border border-amber-900/50 bg-amber-950/20 px-2.5 py-2 text-[10px] leading-4 text-amber-300">
@@ -345,45 +365,70 @@ function TasksCard({
             暂无任务。在对话里明确要做的事情后，Builder 会自动记到这里。
           </div>
         ) : (
-          <ul className="space-y-1.5">
-            {sorted.map((task) => {
-              const meta = TASK_STATUS_META[task.status]
-              return (
-                <li
-                  key={task.id}
-                  className="rounded-md border border-neutral-800 bg-neutral-950/40 px-2.5 py-2"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span
-                      className={
-                        task.status === 'done'
-                          ? 'break-words text-[11px] font-medium text-neutral-500 line-through'
-                          : 'break-words text-[11px] font-medium text-neutral-200'
-                      }
+          <div className="space-y-2.5">
+            {groups.map((group) => (
+              <div key={group.status} className="space-y-1.5">
+                <div className="flex items-center justify-between px-0.5">
+                  <span className="flex items-center gap-1.5 text-[10px] font-medium text-neutral-500">
+                    {group.status === 'doing' ? (
+                      <Loader2 className="size-3 animate-spin text-amber-400" />
+                    ) : group.status === 'done' ? (
+                      <CheckCircle2 className="size-3 text-emerald-400" />
+                    ) : (
+                      <Circle className="size-3 text-neutral-600" />
+                    )}
+                    {group.meta.label}
+                  </span>
+                  <span className="text-[10px] text-neutral-600">
+                    {group.tasks.length}
+                  </span>
+                </div>
+                <ul className="space-y-1.5">
+                  {group.tasks.map((task) => (
+                    <li
+                      key={task.id}
+                      className={cn(
+                        'rounded-md border bg-neutral-950/40 px-2.5 py-2',
+                        task.status === 'doing'
+                          ? 'border-amber-800/50'
+                          : task.status === 'done'
+                            ? 'border-emerald-900/40'
+                            : 'border-neutral-800',
+                      )}
                     >
-                      {task.title}
-                    </span>
-                    <Badge variant={meta.variant} className="shrink-0">
-                      {meta.label}
-                    </Badge>
-                  </div>
-                  {task.detail ? (
-                    <p className="mt-1 whitespace-pre-wrap break-words text-[10px] leading-4 text-neutral-500">
-                      {task.detail}
-                    </p>
-                  ) : null}
-                  <p className="mt-1 text-[10px] text-neutral-600">
-                    更新于 {formatDateTime(task.updated_at)}
-                  </p>
-                </li>
-              )
-            })}
-          </ul>
+                      <div className="flex items-start justify-between gap-2">
+                        <span
+                          className={
+                            task.status === 'done'
+                              ? 'break-words text-[11px] font-medium text-neutral-400'
+                              : 'break-words text-[11px] font-medium text-neutral-200'
+                          }
+                        >
+                          {task.title}
+                        </span>
+                        <Badge variant={group.meta.variant} className="shrink-0">
+                          {group.meta.label}
+                        </Badge>
+                      </div>
+                      {task.detail ? (
+                        <p className="mt-1 whitespace-pre-wrap break-words text-[10px] leading-4 text-neutral-500">
+                          {task.detail}
+                        </p>
+                      ) : null}
+                      <p className="mt-1 text-[10px] text-neutral-600">
+                        更新于 {formatDateTime(task.updated_at)}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
         )}
         {archived.length > 0 ? (
           <details className="rounded-md border border-neutral-800 bg-neutral-950/30 px-2.5 py-2">
             <summary className="cursor-pointer text-[10px] text-neutral-500 hover:text-neutral-300">
-              已归档 {archived.length} 条（保留历史，不注入 Builder）
+              已归档 {archived.length} 条（保留历史，不注入 Builder；最近完成超过 5 条时最早完成的会自动归档到这里）
             </summary>
             <ul className="mt-2 space-y-1.5">
               {archived.map((task) => {
