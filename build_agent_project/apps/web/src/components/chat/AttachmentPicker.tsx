@@ -72,7 +72,7 @@ export function AttachmentPicker({
           </span>
         ) : (
           <span className="text-[10px] text-neutral-600">
-            或直接拖入文件 / 文件夹
+            或直接粘贴截图 / 拖入文件 / 文件夹
           </span>
         )}
         <Input

@@ -173,8 +173,21 @@ function GraphNodeCard({ data }: NodeProps<GraphFlowNode>) {
       )}
     >
       <Handle
+        id="target-top"
         type="target"
         position={Position.Top}
+        className="!size-1 !border-0 !bg-transparent"
+      />
+      <Handle
+        id="target-left"
+        type="target"
+        position={Position.Left}
+        className="!size-1 !border-0 !bg-transparent"
+      />
+      <Handle
+        id="target-right"
+        type="target"
+        position={Position.Right}
         className="!size-1 !border-0 !bg-transparent"
       />
       <p className="max-w-full truncate font-medium">{label}</p>
@@ -182,8 +195,21 @@ function GraphNodeCard({ data }: NodeProps<GraphFlowNode>) {
         {description || nodeType}
       </p>
       <Handle
+        id="source-bottom"
         type="source"
         position={Position.Bottom}
+        className="!size-1 !border-0 !bg-transparent"
+      />
+      <Handle
+        id="source-left"
+        type="source"
+        position={Position.Left}
+        className="!size-1 !border-0 !bg-transparent"
+      />
+      <Handle
+        id="source-right"
+        type="source"
+        position={Position.Right}
         className="!size-1 !border-0 !bg-transparent"
       />
     </div>
@@ -298,10 +324,21 @@ function buildLayout(
 
   dagre.layout(layout)
 
-  const nodes: GraphFlowNode[] = graph.nodes.map((node) => {
+  const nodePositions = new Map<string, { x: number; y: number }>()
+  for (const node of graph.nodes) {
     const position = layout.node(node.id) as
       | { x: number; y: number }
       | undefined
+    if (position) nodePositions.set(node.id, position)
+  }
+  const centerX =
+    nodePositions.size > 0
+      ? [...nodePositions.values()].reduce((sum, pos) => sum + pos.x, 0) /
+        nodePositions.size
+      : 0
+
+  const nodes: GraphFlowNode[] = graph.nodes.map((node) => {
+    const position = nodePositions.get(node.id)
 
     return {
       id: node.id,
@@ -334,39 +371,63 @@ function buildLayout(
     .filter(
       (edge) => nodeIds.has(edge.source) && nodeIds.has(edge.target),
     )
-    .map((edge, index) => ({
-      id: `${edge.source}-${edge.target}-${index}`,
-      source: edge.source,
-      target: edge.target,
-      type: 'smoothstep',
-      label: edge.conditional
+    .map((edge, index) => {
+      const sourcePos = nodePositions.get(edge.source)
+      const targetPos = nodePositions.get(edge.target)
+      const label = edge.conditional
         ? shortEdgeLabel(edge.label ?? '满足条件时')
-        : undefined,
-      markerEnd: {
-        type: MarkerType.ArrowClosed,
-        width: 16,
-        height: 16,
-        color: '#737373',
-      },
-      style: {
-        stroke: edge.conditional ? '#737373' : '#525252',
-        strokeWidth: 1.5,
-        strokeDasharray: edge.conditional ? '6 4' : undefined,
-      },
-      labelStyle: {
-        fill: '#e5e5e5',
-        fontSize: 11,
-        fontWeight: 500,
-      },
-      labelBgStyle: {
-        fill: '#171717',
-        fillOpacity: 0.95,
-        stroke: '#404040',
-        strokeWidth: 1,
-      },
-      labelBgPadding: [6, 3],
-      labelBgBorderRadius: 6,
-    }))
+        : undefined
+      // 回边（如 tools -> agent 的循环）走左右侧端口，避免从底部绕一大圈穿过节点
+      const isBackEdge =
+        Boolean(sourcePos && targetPos) &&
+        (targetPos as { y: number }).y <
+          (sourcePos as { y: number }).y - 1
+      const midpointX = sourcePos && targetPos
+        ? (sourcePos.x + targetPos.x) / 2
+        : centerX
+      const side = midpointX >= centerX ? 'right' : 'left'
+      const sourceHandle = isBackEdge ? `source-${side}` : 'source-bottom'
+      const targetHandle = isBackEdge ? `target-${side}` : 'target-top'
+      const labelWidth = label ? estimateLabelWidth(label) : 0
+      const offset = isBackEdge
+        ? Math.max(44, Math.ceil(labelWidth / 2) + 24)
+        : 28
+
+      return {
+        id: `${edge.source}-${edge.target}-${index}`,
+        source: edge.source,
+        target: edge.target,
+        sourceHandle,
+        targetHandle,
+        type: 'smoothstep',
+        pathOptions: { offset, borderRadius: 12 },
+        label,
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          width: 16,
+          height: 16,
+          color: '#737373',
+        },
+        style: {
+          stroke: edge.conditional ? '#737373' : '#525252',
+          strokeWidth: 1.5,
+          strokeDasharray: edge.conditional ? '6 4' : undefined,
+        },
+        labelStyle: {
+          fill: '#e5e5e5',
+          fontSize: 11,
+          fontWeight: 500,
+        },
+        labelBgStyle: {
+          fill: '#171717',
+          fillOpacity: 0.95,
+          stroke: '#404040',
+          strokeWidth: 1,
+        },
+        labelBgPadding: [6, 3],
+        labelBgBorderRadius: 6,
+      }
+    })
 
   return { nodes, edges }
 }

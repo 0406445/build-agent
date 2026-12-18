@@ -52,7 +52,10 @@ async def main(dry_run: bool, keep_drafts: int) -> int:
     if dry_run:
         print("dry-run: nothing changed")
     else:
-        print(f"removed: {result['removed']}, retagged: {result.get('retagged', 0)}")
+        print(
+            f"removed: {result['removed']}, retagged: {result.get('retagged', 0)}, "
+            f"containers: {result.get('containers_removed', 0)}"
+        )
     return 0
 
 

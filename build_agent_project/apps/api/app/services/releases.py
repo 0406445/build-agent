@@ -18,7 +18,8 @@ from app.core.errors import AppError
 from app.models.agent import Agent, AgentVersion
 from app.models.release import Release
 from app.models.runtime import RuntimeInstance
-from app.services.runtime_manager import stop_runtime
+from app.services.agent_image import image_ref, legacy_image_ref
+from app.services.runtime_manager import _docker, stop_runtime
 
 
 async def _lock_agent(session: AsyncSession, agent_id: uuid.UUID) -> Agent:
@@ -45,6 +46,33 @@ async def _stop_prod_runtime(session: AsyncSession, version_id: uuid.UUID) -> No
         pass
 
 
+async def _retag_release_image(
+    session: AsyncSession, agent: Agent, version: AgentVersion
+) -> None:
+    """发布/回滚时把 draft 镜像 tag 迁移为 release 前缀（失败不影响发布）。"""
+    if version.image_digest is None:
+        return
+    try:
+        target = image_ref(agent.slug, version.number, version.id, "release")
+        code, _ = await _docker("image", "inspect", "-q", target, timeout=20)
+        if code == 0:
+            return
+        sources = [
+            image_ref(agent.slug, version.number, version.id, "draft"),
+            legacy_image_ref(version.id),
+        ]
+        for source in sources:
+            code, _ = await _docker("image", "inspect", "-q", source, timeout=20)
+            if code != 0:
+                continue
+            code, _ = await _docker("tag", source, target, timeout=30)
+            if code == 0:
+                await _docker("rmi", source, timeout=30)
+            return
+    except Exception:  # noqa: BLE001 - 镜像 retag 失败不影响发布
+        return
+
+
 async def _active_release(session: AsyncSession, agent_id: uuid.UUID) -> Release | None:
     return await session.scalar(
         select(Release).where(Release.agent_id == agent_id, Release.active.is_(True))
@@ -57,7 +85,7 @@ async def publish(
     version_id: uuid.UUID,
     note: str | None,
 ) -> Release:
-    await _lock_agent(session, agent_id)
+    agent = await _lock_agent(session, agent_id)
 
     version = await session.get(AgentVersion, version_id)
     if version is None or version.agent_id != agent_id:
@@ -87,6 +115,7 @@ async def publish(
     session.add(release)
     await session.commit()
     await session.refresh(release)
+    await _retag_release_image(session, agent, version)
     if previous_version_id and previous_version_id != version.id:
         await _stop_prod_runtime(session, previous_version_id)
     return release
@@ -117,6 +146,10 @@ async def rollback(
         target_version.status = "published"
     await session.commit()
     await session.refresh(target)
+    if target_version is not None:
+        agent = await session.get(Agent, agent_id)
+        if agent is not None:
+            await _retag_release_image(session, agent, target_version)
     if previous_version_id and previous_version_id != target.agent_version_id:
         await _stop_prod_runtime(session, previous_version_id)
     return target

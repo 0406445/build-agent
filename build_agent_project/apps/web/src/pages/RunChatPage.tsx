@@ -2,6 +2,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type ClipboardEvent as ReactClipboardEvent,
   type FormEvent,
   type KeyboardEvent,
 } from 'react'
@@ -59,7 +60,11 @@ import { Label } from '@/components/ui/label'
 import { Select } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { useFileDrop } from '@/hooks/useFileDrop'
-import { mergePendingAttachments } from '@/lib/attachments'
+import {
+  collectPastedFiles,
+  droppedFilesNotice,
+  mergePendingAttachments,
+} from '@/lib/attachments'
 import { formatDateTime, formatMessageTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -140,32 +145,38 @@ export function RunChatPage() {
   const listRef = useRef<HTMLDivElement | null>(null)
 
   const dragDisabled = !thread || running || uploading
+
+  function applyIncomingFiles(
+    items: PendingAttachment[],
+    info: { truncated: boolean; skippedLarge: string[] },
+  ) {
+    if (items.length === 0 && info.skippedLarge.length === 0) {
+      setAttachNotice('没有可添加的文件')
+      return
+    }
+    if (items.length > 0) {
+      setPendingAttachments((prev) => mergePendingAttachments(prev, items))
+    }
+    setAttachNotice(droppedFilesNotice(info))
+  }
+
   const { dragActive, dropping, dropProps } = useFileDrop({
     disabled: dragDisabled,
-    onFiles: (items, info) => {
-      if (items.length === 0 && info.skippedLarge.length === 0) {
-        setAttachNotice('没有可添加的文件')
-        return
-      }
-      if (items.length > 0) {
-        setPendingAttachments((prev) => mergePendingAttachments(prev, items))
-      }
-      const hints: string[] = []
-      if (info.skippedLarge.length > 0) {
-        const preview = info.skippedLarge.slice(0, 3).join('、')
-        const more =
-          info.skippedLarge.length > 3
-            ? ` 等 ${info.skippedLarge.length} 个`
-            : ''
-        hints.push(`已跳过超过 10MB 的文件：${preview}${more}`)
-      }
-      if (info.truncated) {
-        hints.push('附件超出限制（最多 300 个文件 / 50MB），超出部分已忽略')
-      }
-      setAttachNotice(hints.length > 0 ? hints.join('；') : null)
-    },
+    onFiles: (items, info) => applyIncomingFiles(items, info),
   })
   const inputDisabled = dragDisabled || dropping
+
+  function handlePaste(event: ReactClipboardEvent<HTMLTextAreaElement>) {
+    const result = collectPastedFiles(event.clipboardData)
+    const hasFiles =
+      result.items.length > 0 ||
+      result.skippedLarge.length > 0 ||
+      result.truncated
+    if (!hasFiles) return
+    event.preventDefault()
+    if (inputDisabled) return
+    applyIncomingFiles(result.items, result)
+  }
 
   useEffect(() => {
     if (!agentId) {
@@ -1029,12 +1040,13 @@ export function RunChatPage() {
                   value={draft}
                   onChange={(event) => setDraft(event.target.value)}
                   onKeyDown={handleKeyDown}
+                  onPaste={handlePaste}
                   rows={2}
                   disabled={!thread || Boolean(interrupt) || dropping}
                   placeholder={
                     interrupt
                       ? '请先批准或拒绝上面的审批卡…'
-                      : '输入消息，与已发布的 Agent 对话…（可拖入文件 / 文件夹）'
+                      : '输入消息，与已发布的 Agent 对话…（可粘贴截图 / 拖入文件 / 文件夹）'
                   }
                   className="min-h-0 resize-none border-0 bg-transparent px-2 py-1.5 text-sm text-neutral-100 shadow-none placeholder:text-neutral-600 focus-visible:border-transparent focus-visible:ring-0 disabled:cursor-not-allowed disabled:opacity-50"
                   aria-label="运行消息"

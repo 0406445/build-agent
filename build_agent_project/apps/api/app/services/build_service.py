@@ -296,7 +296,7 @@ async def run_build(build_id: uuid.UUID, version_id: uuid.UUID, agent_id: uuid.U
 
     try:
         context = _prepare_context(workspace)
-        image_name = image_ref(agent_slug, version_number, version_id)
+        image_name = image_ref(agent_slug, version_number, version_id, "draft")
         log(f"$ docker build ({context})\n")
 
         code, output = await _run_command(
@@ -321,7 +321,7 @@ async def run_build(build_id: uuid.UUID, version_id: uuid.UUID, agent_id: uuid.U
                 "--label",
                 f"com.agent-builder.version-number={version_number}",
                 "--label",
-                f"com.agent-builder.image-tag={image_tag(agent_slug, version_number, version_id)}",
+                f"com.agent-builder.image-tag={image_tag(agent_slug, version_number, version_id, 'draft')}",
                 "-f",
                 "Dockerfile",
                 ".",

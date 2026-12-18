@@ -27,6 +27,12 @@ from app.models.release import Release
 from app.models.runtime import RuntimeInstance, ThreadMap
 from app.services.agent_image import REPO, image_ref, legacy_image_ref
 
+CONTAINER_NAME_PREFIXES = (
+    "agent-builder-agents-",
+    "agent-builder-aegra-",
+    "builder-aegra-",
+)
+
 ACTIVE_RUNTIME_STATUSES = ("starting", "ready", "unhealthy")
 
 _IMAGE_GC_LOCK = asyncio.Lock()
@@ -85,6 +91,32 @@ async def _resolve_version_id(
         if version_id in known_versions:
             return version_id
     return None
+
+
+async def _cleanup_exited_runtime_containers() -> int:
+    """清理已退出的旧 Agent 运行时容器，避免它们占用镜像引用导致 rmi 失败。"""
+    code, out = await _docker(
+        "ps",
+        "-a",
+        "--format",
+        "{{.Names}}\t{{.Status}}",
+        timeout=30,
+    )
+    if code != 0:
+        return 0
+    removed = 0
+    for line in out.splitlines():
+        if "\t" not in line:
+            continue
+        name, status = line.split("\t", 1)
+        if not name.startswith(CONTAINER_NAME_PREFIXES):
+            continue
+        if status.startswith("Up") or status.startswith("running"):
+            continue
+        code, _ = await _docker("rm", "-f", name, timeout=60)
+        if code == 0:
+            removed += 1
+    return removed
 
 
 async def _prune_agent_images(
@@ -147,9 +179,15 @@ async def _prune_agent_images(
     for version_id, version in versions.items():
         agent = agents.get(str(version.agent_id))
         slug = agent.slug if agent is not None else "agent"
-        ref = image_ref(slug, version.number, version_id)
+        kind = "release" if version_id in release_ids else "draft"
+        ref = image_ref(slug, version.number, version_id, kind)
         expected_refs[ref] = version_id
         expected_ref_by_version[version_id] = ref
+        # 兼容刚发布/回滚但尚未改 tag 的另一种前缀
+        other_kind = "draft" if kind == "release" else "release"
+        expected_refs.setdefault(
+            image_ref(slug, version.number, version_id, other_kind), version_id
+        )
     legacy_refs = {legacy_image_ref(version_id): version_id for version_id in versions}
 
     resolved: dict[str, str | None] = {}
@@ -217,8 +255,11 @@ async def _prune_agent_images(
         to_remove.append({"tag": tag, "agent": slug, "reason": reason})
 
     retagged = 0
+    containers_removed = 0
     skipped: list[dict[str, str]] = []
     if not dry_run:
+        if to_retag or to_remove:
+            containers_removed = await _cleanup_exited_runtime_containers()
         for item in to_retag:
             code, out = await _docker("tag", item["from"], item["to"])
             if code != 0:
@@ -249,6 +290,7 @@ async def _prune_agent_images(
         "to_retag": to_retag,
         "removed": removed,
         "retagged": retagged,
+        "containers_removed": containers_removed,
         "skipped": skipped,
         "dry_run": dry_run,
     }

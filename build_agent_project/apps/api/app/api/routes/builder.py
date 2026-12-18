@@ -502,9 +502,9 @@ async def get_session_detail(session_id: uuid.UUID, session: Session) -> Session
 async def branch_session_from_message(
     session_id: uuid.UUID, message_id: uuid.UUID, session: Session
 ) -> SessionDetail:
-    """从某条消息创建新对话：复制截至该消息的历史，开启全新 OpenCode 会话。"""
+    """从某条消息创建新对话：复制截至该消息的历史并恢复对应代码状态。"""
     row = await _session_row(session, session_id)
-    await _draft(session, row.agent_id)
+    draft = await _draft(session, row.agent_id)
     messages = await _ordered_messages(session, row.id)
     target_index = next(
         (index for index, message in enumerate(messages) if message.id == message_id),
@@ -517,7 +517,17 @@ async def branch_session_from_message(
         raise AppError(
             "VALIDATION_ERROR", "只能从用户或 Builder 消息创建新对话", status_code=400
         )
-    sliced = messages[: target_index + 1]
+    if str(row.id) in _ACTIVE_RUNS:
+        raise AppError(
+            "CONFLICT",
+            "session is still running; wait for it to finish or cancel it",
+            status_code=409,
+        )
+    # 从用户消息分支时，把这条用户消息撤回输入框，不复制进新会话历史，
+    # 避免新会话里出现重复的用户消息；从 Builder 回复分支则保留到该回复为止。
+    # 分支只复制对话，不改动工作区代码。
+    sliced = messages[:target_index] if target.role == "user" else messages[: target_index + 1]
+
     base_title = row.title.strip() or "Builder 会话"
     new_session = BuilderSession(
         agent_id=row.agent_id,

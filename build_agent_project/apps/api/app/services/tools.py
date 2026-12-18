@@ -13,7 +13,7 @@ from typing import Any
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.models.agent import AgentVersion
-from app.services.agent_image import image_ref, legacy_image_ref
+from app.services.agent_image import image_candidates
 
 
 class ToolError(Exception):
@@ -47,13 +47,13 @@ async def _docker_run(
     if version.image_digest is None:
         raise ToolError("version has no built image")
     settings = get_settings()
-    image = image_ref(agent_slug, version.number, version.id)
-    code, _ = await _run_quick(["image", "inspect", "-q", image], timeout=20)
-    if code != 0:
-        legacy = legacy_image_ref(version.id)
-        code, _ = await _run_quick(["image", "inspect", "-q", legacy], timeout=20)
+    candidates = image_candidates(agent_slug, version.number, version.id, "release")
+    image = candidates[0]
+    for candidate in candidates:
+        code, _ = await _run_quick(["image", "inspect", "-q", candidate], timeout=20)
         if code == 0:
-            image = legacy
+            image = candidate
+            break
     cmd = [
         settings.docker_bin,
         "run",

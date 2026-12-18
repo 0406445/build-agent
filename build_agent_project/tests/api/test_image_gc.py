@@ -42,12 +42,24 @@ async def _make_version(
     return version
 
 
-def _patch_docker(monkeypatch, tags: list[str]) -> dict[str, list]:
-    calls: dict[str, list] = {"rmi": [], "tag": []}
+def _patch_docker(
+    monkeypatch,
+    tags: list[str],
+    containers: list[tuple[str, str]] | None = None,
+) -> dict[str, list]:
+    calls: dict[str, list] = {"rmi": [], "tag": [], "rm": []}
 
     async def _fake(*args, timeout: int = 120):
         if args and args[0] == "images":
             return 0, "\n".join(tags)
+        if args and args[0] == "ps":
+            lines = [
+                f"{name}\t{status}" for name, status in (containers or [])
+            ]
+            return 0, "\n".join(lines)
+        if args and args[0] == "rm":
+            calls["rm"].append(args[2])
+            return 0, ""
         if args and args[0] == "rmi":
             calls["rmi"].append(args[1])
             return 0, ""
@@ -95,7 +107,13 @@ async def test_prune_keeps_referenced_and_latest_draft_images(db, monkeypatch):
     await db.commit()
 
     tags = [
-        image_ref(agent.slug, version.number, version.id) for version in versions
+        image_ref(
+            agent.slug,
+            version.number,
+            version.id,
+            "release" if version is released else "draft",
+        )
+        for version in versions
     ]
     tags.append("agent-builder/agent:ghost-v99-deadbeef")
     calls = _patch_docker(monkeypatch, tags)
@@ -104,7 +122,7 @@ async def test_prune_keeps_referenced_and_latest_draft_images(db, monkeypatch):
 
     remove_tags = {item["tag"] for item in result["to_remove"]}
     assert remove_tags == {
-        image_ref(agent.slug, old_draft.number, old_draft.id),
+        image_ref(agent.slug, old_draft.number, old_draft.id, "draft"),
         "agent-builder/agent:ghost-v99-deadbeef",
     }
     assert set(calls["rmi"]) == remove_tags
@@ -114,9 +132,14 @@ async def test_prune_keeps_referenced_and_latest_draft_images(db, monkeypatch):
     assert result["keep"]["thread"] == 1
     assert result["keep"]["runtime"] == 1
     assert (
-        image_ref(agent.slug, latest_draft.number, latest_draft.id)
+        image_ref(agent.slug, latest_draft.number, latest_draft.id, "draft")
         not in remove_tags
     )
+    assert (
+        image_ref(agent.slug, released.number, released.id, "release")
+        not in remove_tags
+    )
+    assert result["to_retag"] == []
 
 
 async def test_prune_dry_run_does_not_change_docker(db, monkeypatch):
@@ -160,3 +183,33 @@ async def test_prune_retags_legacy_uuid_image_to_readable_tag(db, monkeypatch):
     assert calls["rmi"] == [legacy]
     assert result["retagged"] == 1
     assert result["removed"] == 0
+
+
+async def test_prune_cleans_exited_containers_before_removing_old_images(
+    db, monkeypatch
+):
+    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    agent = await _make_agent(db, "container-agent")
+    old = await _make_version(db, agent, 1, base)
+    latest = await _make_version(db, agent, 2, base + timedelta(minutes=1))
+    await db.commit()
+
+    tags = [
+        image_ref(agent.slug, old.number, old.id, "draft"),
+        image_ref(agent.slug, latest.number, latest.id, "draft"),
+    ]
+    calls = _patch_docker(
+        monkeypatch,
+        tags,
+        containers=[
+            ("agent-builder-agents-draft-old", "Exited (3) 2 hours ago"),
+            ("agent-builder-agents-draft-running", "Up 10 minutes"),
+            ("agent-builder-project-postgres", "Exited (0) 1 hour ago"),
+        ],
+    )
+
+    result = await image_gc.prune_agent_images(db, keep_drafts=1)
+
+    assert calls["rm"] == ["agent-builder-agents-draft-old"]
+    assert result["containers_removed"] == 1
+    assert result["removed"] == 1

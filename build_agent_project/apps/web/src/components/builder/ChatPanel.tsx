@@ -2,6 +2,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type ClipboardEvent as ReactClipboardEvent,
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
@@ -62,7 +63,11 @@ import {
 } from '@/components/ui/collapsible'
 import { Textarea } from '@/components/ui/textarea'
 import { useFileDrop } from '@/hooks/useFileDrop'
-import { mergePendingAttachments } from '@/lib/attachments'
+import {
+  collectPastedFiles,
+  droppedFilesNotice,
+  mergePendingAttachments,
+} from '@/lib/attachments'
 import { formatDateTime, formatMessageTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -124,33 +129,39 @@ export function ChatPanel({
   const sessionMenuRef = useRef<HTMLDivElement | null>(null)
 
   const dragDisabled = !session || sending || uploading
+
+  function applyIncomingFiles(
+    items: PendingAttachment[],
+    info: { truncated: boolean; skippedLarge: string[] },
+  ) {
+    if (!store) return
+    if (items.length === 0 && info.skippedLarge.length === 0) {
+      store.set({ notice: '没有可添加的文件' })
+      return
+    }
+    if (items.length > 0) {
+      setPendingAttachments((prev) => mergePendingAttachments(prev, items))
+    }
+    store.set({ notice: droppedFilesNotice(info) })
+  }
+
   const { dragActive, dropping, dropProps } = useFileDrop({
     disabled: dragDisabled,
-    onFiles: (items, info) => {
-      if (!store) return
-      if (items.length === 0 && info.skippedLarge.length === 0) {
-        store.set({ notice: '没有可添加的文件' })
-        return
-      }
-      if (items.length > 0) {
-        setPendingAttachments((prev) => mergePendingAttachments(prev, items))
-      }
-      const hints: string[] = []
-      if (info.skippedLarge.length > 0) {
-        const preview = info.skippedLarge.slice(0, 3).join('、')
-        const more =
-          info.skippedLarge.length > 3
-            ? ` 等 ${info.skippedLarge.length} 个`
-            : ''
-        hints.push(`已跳过超过 10MB 的文件：${preview}${more}`)
-      }
-      if (info.truncated) {
-        hints.push('附件超出限制（最多 300 个文件 / 50MB），超出部分已忽略')
-      }
-      store.set({ notice: hints.length > 0 ? hints.join('；') : null })
-    },
+    onFiles: (items, info) => applyIncomingFiles(items, info),
   })
   const inputDisabled = dragDisabled || dropping
+
+  function handlePaste(event: ReactClipboardEvent<HTMLTextAreaElement>) {
+    const result = collectPastedFiles(event.clipboardData)
+    const hasFiles =
+      result.items.length > 0 ||
+      result.skippedLarge.length > 0 ||
+      result.truncated
+    if (!hasFiles) return
+    event.preventDefault()
+    if (dragDisabled) return
+    applyIncomingFiles(result.items, result)
+  }
 
   useEffect(() => {
     if (!sessionsOpen) return
@@ -793,6 +804,15 @@ export function ChatPanel({
     try {
       const detail = await branchSessionFromMessage(session.id, message.id)
       setSessions((prev) => [detail.session, ...prev])
+      const isUserMessage = message.role === 'user'
+      const hadAttachments =
+        Boolean(message.attachments?.length) ||
+        /\n\n\[附件\][^\n]*$/u.test(message.content)
+      const restoredDraft = isUserMessage
+        ? message.content.replace(/\n\n\[附件\][^\n]*$/u, '').trimEnd()
+        : ''
+      setDraft(restoredDraft)
+      if (isUserMessage) setPendingAttachments([])
       store.set({
         session: detail.session,
         loading: false,
@@ -800,7 +820,11 @@ export function ChatPanel({
         error: null,
         messages: mapHistory(detail.messages),
         streamError: null,
-        notice: '已从这条消息创建新对话',
+        notice: isUserMessage
+          ? hadAttachments
+            ? '已从这条消息创建新对话，消息已放回输入框；原附件请重新粘贴或选择'
+            : '已从这条消息创建新对话，消息已放回输入框，可修改后重新发送'
+          : '已从这条消息创建新对话',
         assistantId: null,
         lastDiff: null,
         lastSelfTest: null,
@@ -1094,9 +1118,10 @@ export function ChatPanel({
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
             rows={3}
             disabled={inputDisabled}
-            placeholder="描述需求，或要求 Builder 修改代码…（可拖入文件 / 文件夹）"
+            placeholder="描述需求，或要求 Builder 修改代码…（可粘贴截图 / 拖入文件 / 文件夹）"
             className="min-h-0 resize-none border-0 bg-transparent px-1 py-1 text-sm text-neutral-100 shadow-none placeholder:text-neutral-600 focus-visible:border-transparent focus-visible:ring-0 disabled:cursor-not-allowed disabled:opacity-50"
             aria-label="Builder 消息"
           />
