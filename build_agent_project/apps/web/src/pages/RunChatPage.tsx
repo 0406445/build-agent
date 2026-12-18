@@ -794,7 +794,7 @@ export function RunChatPage() {
           ) : null}
         </div>
         <Link
-          to={`/agents/${agentId ?? ''}/versions`}
+          to={`/agents/${agentId ?? ''}/builder?panel=versions`}
           className="text-[11px] text-neutral-600 transition-colors hover:text-neutral-300"
         >
           发布记录 / 回滚
@@ -890,7 +890,7 @@ export function RunChatPage() {
                     重试
                   </Button>
                   <Button asChild variant="outline" size="sm">
-                    <Link to={`/agents/${agentId ?? ''}/versions`}>
+                    <Link to={`/agents/${agentId ?? ''}/builder?panel=versions`}>
                       去版本页发布
                     </Link>
                   </Button>

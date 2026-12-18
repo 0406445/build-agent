@@ -5,7 +5,6 @@ import {
   Loader2,
   Plus,
   Trash2,
-  X,
 } from 'lucide-react'
 import type { AgentRuntimeConfig } from '@/api/runtime'
 import {
@@ -26,45 +25,38 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select } from '@/components/ui/select'
-import {
-  Sheet,
-  SheetBody,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
+import { RightPanel } from '@/components/layout/RightPanel'
 import { formatDateTime } from '@/lib/format'
 
 function SettingsDrawer({
   open,
   title,
   icon,
+  widthKey,
   onClose,
   children,
 }: {
   open: boolean
   title: string
   icon: ReactNode
+  widthKey: string
   onClose: () => void
   children: ReactNode
 }) {
   return (
-    <Sheet
+    <RightPanel
       open={open}
-      onOpenChange={(next) => {
-        if (!next) onClose()
-      }}
+      title={title}
+      icon={icon}
+      widthKey={widthKey}
+      defaultWidth={440}
+      minWidth={360}
+      onClose={onClose}
     >
-      <SheetHeader>
-        <div className="flex items-center gap-2">
-          {icon}
-          <SheetTitle>{title}</SheetTitle>
-        </div>
-        <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="关闭">
-          <X className="size-4" />
-        </Button>
-      </SheetHeader>
-      <SheetBody className="space-y-3 p-4">{children}</SheetBody>
-    </Sheet>
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+        {children}
+      </div>
+    </RightPanel>
   )
 }
 
@@ -104,6 +96,7 @@ export function RuntimeDrawer({
       open={open}
       title="运行资源"
       icon={<Gauge className="size-4 text-neutral-400" />}
+      widthKey="runtime"
       onClose={onClose}
     >
       <Card className="bg-neutral-900/40">
@@ -317,6 +310,7 @@ export function EnvDrawer({
       open={open}
       title="环境变量"
       icon={<KeyRound className="size-4 text-neutral-400" />}
+      widthKey="env"
       onClose={onClose}
     >
       <Card className="bg-neutral-900/40">

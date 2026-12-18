@@ -10,6 +10,7 @@
 |---------------------------------------------------------|---|---|---|---|
 | [`build_agent_project/`](build_agent_project/README.md) | **Agent Builder** | Builder Chat 写 LangGraph 代码 → Docker 构建 → Aegra 运行 → 只读流程图 → Run Chat / Trace → 草稿 / 发布 / 回滚 | FastAPI · PostgreSQL · Redis · Aegra · Vite/React · OpenCode SDK | Web 7100 / API 7101 / Builder 7102 |
 | [`build_rag_project/`](build_rag_project/README.md)     | **RAG Studio** | 上传 → 清洗 → 切片 → 标注 → 多引擎索引 → 召回测试 → 评测 → 发布 RAG Agent | FastAPI · PostgreSQL(pgvector) · Redis · Vite/React · OpenCode SDK | Web 7200 / API 7201 / Build Agent 7202 |
+| [`调研/`](调研/)                                          | 统一调研归档 | Agent Builder 一期/二期/历史设计决策 + 生产级 Agent 架构推文图解 | Markdown · JPEG | — |
 | [`resume/`](resume/黄友霖-简历.md)                         | 作者求职简历 | 公开版简历（PDF / HTML / Markdown，联系方式已脱敏） | — | — |
 
 两个核心项目端口段互不冲突：Agent Builder 使用 `71xx`，RAG Studio 使用 `72xx`，可以同时启动。
@@ -46,7 +47,8 @@
 
 - **Builder Chat**：真实 OpenCode 会话，需求未确认先追问，工具调用默认折叠；支持文件 / 文件夹附件。
 - **Build = 草稿**：Docker 构建用户 LangGraph 代码，自动提取 `get_graph(xray=True)` 流程图；不影响生产版本。
-- **运行与调试**：Aegra 运行时按需启动；草稿调试、HITL 审批 / 恢复、Run Chat SSE 节点高亮、Trace / Token 成本。
+- **运行与调试**：Aegra 运行时按需启动；草稿调试、HITL 审批 / 恢复、Run Chat SSE 节点高亮。Builder 右侧为多面板工作区（Graph / Tools / Versions + 调试抽屉），调试抽屉支持 SSE 帧时间线与自测回放。
+- **Trace / 成本**：Run 详情记录 Token 与按价目估算的成本；`GET /runs/:id/trace` 返回 Langfuse 深链（**当前仅拼 URL，尚未接入 OTel/Langfuse SDK 上报链路数据**）。
 - **Publish / Rollback**：发布版本不可变，active release 唯一；回滚只切版本，不重建。
 - **自测与验收**：用户说「你自己测一下」可自动同步草稿、Build 并真实跑一条消息；支持用例逐条验收。
 - **资源治理**：Agent 级内存 / CPU / 并发 / 空闲回收；镜像按 release / thread / runtime 引用保留，GC 只清理无主资源。
@@ -72,7 +74,7 @@ flowchart LR
 
   subgraph AB["Agent Builder · build_agent_project"]
     BC[Builder Chat] --> B[Build 草稿 / 图提取]
-    B --> RT[Aegra 运行时 / Run Chat / Trace]
+    B --> RT[Aegra 运行时 / Run Chat / Trace 深链]
     RT --> P[Publish / Rollback]
   end
 
@@ -155,18 +157,19 @@ build-agent/
   resume/                      # 作者求职简历（联系方式已脱敏）
   build_agent_project/         # Agent Builder
     apps/api/                  # FastAPI 控制面
-    apps/web/                  # Vite + React 前端
+    apps/web/                  # Vite + React 前端（Builder 右面板：Graph / Tools / Versions + 调试抽屉）
     services/builder/          # Node sidecar + OpenCode SDK
     services/runtime/          # Aegra 配置 / 运行
     agent-template/            # 完整示例模板
     agent-template-min/        # 最小运行时模板
     builder-assets/            # Builder 的 AGENTS.md + Skills
     offline/                   # agentctl-local 本地套件
-    docs/                      # CONTRACTS / TASKS / SECURITY
     scripts/                   # E2E / GC / 状态脚本
     infra/compose/             # Docker Compose
     tests/                     # 后端 / E2E / 模板测试
-    调研/                      # 设计与调研文档
+  调研/                        # 统一调研归档（仓库根目录）
+    agent-builder/             # Agent Builder 一期/二期/历史（原在项目内）
+    生产级AI-Agent架构/         # 推文三图调研（汉化版 + 英文高清原版）
   build_rag_project/           # RAG Studio
     apps/api/                  # FastAPI + 进程内 worker
     apps/web/                  # Vite + React 前端

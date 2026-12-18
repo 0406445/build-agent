@@ -1,6 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import {
-  ArrowUpRight,
   CheckCircle2,
   GitBranch,
   History,
@@ -10,7 +9,6 @@ import {
   RotateCcw,
   X,
 } from 'lucide-react'
-import { Link, useParams } from 'react-router-dom'
 import type {
   AgentVersion,
   Release,
@@ -25,9 +23,6 @@ import {
   rollback,
 } from '@/api/releases'
 import { ErrorState, LoadingState } from '@/components/feedback/AsyncState'
-import { AgentIdentity } from '@/components/layout/AgentIdentity'
-import { AgentTabs } from '@/components/layout/AgentTabs'
-import { PageHeader } from '@/components/layout/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -66,8 +61,7 @@ const statusLabels: Record<VersionStatus, string> = {
   build_failed: '构建失败',
 }
 
-export function VersionsPage() {
-  const { agentId } = useParams<{ agentId: string }>()
+export function VersionsPanel({ agentId }: { agentId?: string }) {
   const [tab, setTab] = useState<VersionTab>('drafts')
   const [versions, setVersions] = useState<AgentVersion[]>([])
   const [releases, setReleases] = useState<Release[]>([])
@@ -194,32 +188,13 @@ export function VersionsPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-6xl p-6">
-      <PageHeader
-        title="版本"
-        description="草稿用于构建与验证；发布后的版本不可变，可随时回滚。"
-        actions={
-          <Button
-            asChild
-            variant="outline"
-            size="sm"
-            className="gap-1.5 font-normal text-neutral-300"
-          >
-            <Link to={`/agents/${agentId ?? ''}/builder`}>
-              进入 Builder
-              <ArrowUpRight className="size-3.5" />
-            </Link>
-          </Button>
-        }
-      />
-
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-b border-neutral-800 pb-2">
-        <AgentIdentity agentId={agentId} />
-        <AgentTabs agentId={agentId ?? ''} />
-      </div>
+    <div className="min-h-0 flex-1 overflow-y-auto p-4">
+      <p className="mb-3 text-[11px] leading-5 text-neutral-500">
+        草稿用于构建与验证；发布后的版本不可变，可随时回滚。
+      </p>
 
       {notice ? (
-        <div className="mt-4 flex items-center gap-2 rounded-lg border border-emerald-900/40 bg-emerald-950/10 px-3 py-2 text-xs text-emerald-300">
+        <div className="mb-4 flex items-center gap-2 rounded-lg border border-emerald-900/40 bg-emerald-950/10 px-3 py-2 text-xs text-emerald-300">
           <CheckCircle2 className="size-3.5" />
           <span className="flex-1">{notice}</span>
           <Button
@@ -237,7 +212,6 @@ export function VersionsPage() {
       <Tabs
         value={tab}
         onValueChange={(value) => setTab(value as VersionTab)}
-        className="mt-4"
       >
         <TabsList className="flex w-full">
           {tabLabels.map((item) => (

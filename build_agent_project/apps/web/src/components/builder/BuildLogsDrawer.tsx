@@ -1,15 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, FileText, Loader2, X } from 'lucide-react'
+import { AlertTriangle, FileText, Loader2 } from 'lucide-react'
 import { getBuildLogs } from '@/api/builds'
 import { getErrorMessage } from '@/api/client'
-import { Button } from '@/components/ui/button'
-import {
-  Sheet,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
+import { RightPanel } from '@/components/layout/RightPanel'
 
 interface BuildLogsDrawerProps {
   buildId: string | null
@@ -66,36 +59,21 @@ export function BuildLogsDrawer({
     if (element) element.scrollTop = element.scrollHeight
   }, [open, loading, visibleLogs])
 
-  if (!open) return null
-
   return (
-    <Sheet
+    <RightPanel
       open={open}
-      onOpenChange={(next) => {
-        if (!next) onClose()
-      }}
-      className="max-w-2xl"
+      title="构建日志"
+      icon={<FileText className="size-4 text-neutral-400" />}
+      meta={
+        <span className="truncate font-mono text-[10px] text-neutral-600">
+          {buildId ?? '—'}
+        </span>
+      }
+      widthKey="logs"
+      defaultWidth={760}
+      minWidth={420}
+      onClose={onClose}
     >
-      <SheetHeader>
-        <div className="flex min-w-0 items-center gap-2">
-          <FileText className="size-4 text-neutral-400" />
-          <div className="min-w-0">
-            <SheetTitle>构建日志</SheetTitle>
-            <SheetDescription className="truncate font-mono text-neutral-600">
-              {buildId ?? '—'}
-            </SheetDescription>
-          </div>
-        </div>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          onClick={onClose}
-          aria-label="关闭日志"
-        >
-          <X className="size-4" />
-        </Button>
-      </SheetHeader>
-
       <div
         ref={scrollRef}
         className="min-h-0 flex-1 overflow-auto bg-neutral-950 p-4"
@@ -121,14 +99,14 @@ export function BuildLogsDrawer({
         )}
       </div>
 
-      <SheetFooter>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-neutral-800 px-4 py-2 text-[10px] text-neutral-600">
         <span>
           {truncated
             ? `仅显示末尾 200 行 / 共 ${totalLines} 行`
             : `共 ${totalLines} 行`}
         </span>
         <span className="font-mono">text/plain</span>
-      </SheetFooter>
-    </Sheet>
+      </div>
+    </RightPanel>
   )
 }

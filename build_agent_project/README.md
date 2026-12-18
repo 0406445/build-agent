@@ -325,7 +325,7 @@ mws status agent-builder-308 "调研中"
 - Run Chat 只用 published 版本；
 - Thread/Run 绑定创建时版本。
 
-详见 `docs/CONTRACTS.md` 和 `调研/一期/12-草稿与发布.md`。
+详见 `docs/CONTRACTS.md` 和 [`../调研/agent-builder/一期/12-草稿与发布.md`](../调研/agent-builder/一期/12-草稿与发布.md)。
 
 ---
 
@@ -402,16 +402,19 @@ cd apps/web && npm install && npm run dev
 
 ## 11. 研究文档
 
-- `调研/一期/README.md` — 一期总览
-- `调研/一期/02-架构方案.md`
-- `调研/一期/03-实施计划.md`
-- `调研/一期/06-前端页面规划.md`
-- `调研/一期/08-BuilderChat设计.md`
-- `调研/一期/09-工具与图的拆分.md`
-- `调研/一期/10-运行验证环境.md`
-- `调研/一期/11-Builder流程与需求引导.md`
-- `调研/一期/12-草稿与发布.md`
-- `调研/一期/13-并行开发与分工.md`
+> 调研文档已统一归档到仓库根目录 `调研/agent-builder/`，不再放在本项目内。
+
+- [`../调研/agent-builder/README.md`](../调研/agent-builder/README.md) — 调研总纲
+- [`../调研/agent-builder/一期/README.md`](../调研/agent-builder/一期/README.md) — 一期总览
+- `../调研/agent-builder/一期/02-架构方案.md`
+- `../调研/agent-builder/一期/03-实施计划.md`
+- `../调研/agent-builder/一期/06-前端页面规划.md`
+- `../调研/agent-builder/一期/08-BuilderChat设计.md`
+- `../调研/agent-builder/一期/09-工具与图的拆分.md`
+- `../调研/agent-builder/一期/10-运行验证环境.md`
+- `../调研/agent-builder/一期/11-Builder流程与需求引导.md`
+- `../调研/agent-builder/一期/12-草稿与发布.md`
+- `../调研/agent-builder/一期/13-并行开发与分工.md`
 
 ---
 

@@ -6,22 +6,15 @@ import {
   FlaskConical,
   Loader2,
   RefreshCw,
-  X,
   XCircle,
 } from 'lucide-react'
 import { getErrorMessage } from '@/api/client'
 import { streamVerify } from '@/api/verify'
 import type { RunStream } from '@/api/threads'
 import type { UserTestCase } from '@/components/builder/TestCasesDialog'
+import { RightPanel } from '@/components/layout/RightPanel'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  Sheet,
-  SheetBody,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
 import { cn } from '@/lib/utils'
 
 interface CaseState extends UserTestCase {
@@ -230,34 +223,28 @@ export function VerifyPanel({ agentId, open, cases, onClose, onFix }: VerifyPane
   }
 
   return (
-    <Sheet
+    <RightPanel
       open={open}
-      onOpenChange={(next) => {
-        if (!next) onClose()
-      }}
-      className="max-w-xl"
+      title="验收测试"
+      icon={<FlaskConical className="size-4 text-emerald-400" />}
+      meta={
+        summary ? (
+          <Badge variant={summary.failed > 0 ? 'destructive' : 'success'}>
+            {summary.passed}/{summary.total} 通过
+            {summary.unknown > 0 ? ` · ${summary.unknown} 待判断` : ''}
+          </Badge>
+        ) : null
+      }
+      widthKey="verify"
+      defaultWidth={640}
+      minWidth={420}
+      onClose={onClose}
     >
-      <SheetHeader>
-        <div className="flex items-center gap-2">
-          <FlaskConical className="size-4 text-emerald-400" />
-          <SheetTitle>验收测试</SheetTitle>
-          {summary ? (
-            <Badge variant={summary.failed > 0 ? 'destructive' : 'success'}>
-              {summary.passed}/{summary.total} 通过
-              {summary.unknown > 0 ? ` · ${summary.unknown} 待判断` : ''}
-            </Badge>
-          ) : null}
-        </div>
-        <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="关闭">
-          <X className="size-4" />
-        </Button>
-      </SheetHeader>
-
-      <p className="border-b border-neutral-800 px-4 py-2 text-[10px] leading-4 text-neutral-500">
+      <p className="shrink-0 border-b border-neutral-800 px-4 py-2 text-[10px] leading-4 text-neutral-500">
         只按你确认的用例判定；没有期望的用例只记录过程，不判定通过。
       </p>
 
-      <SheetBody className="space-y-2 p-4">
+      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
         {items.map((item) => (
           <div
             key={item.index}
@@ -348,9 +335,9 @@ export function VerifyPanel({ agentId, open, cases, onClose, onFix }: VerifyPane
         {done && summary?.runId ? (
           <p className="text-[10px] text-neutral-600">记录 ID：{summary.runId}</p>
         ) : null}
-      </SheetBody>
+      </div>
 
-      <SheetFooter className="py-3">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-neutral-800 px-4 py-3 text-[10px] text-neutral-600">
         <span>{items.length} 条用例</span>
         <div className="flex gap-2">
           <Button
@@ -374,7 +361,7 @@ export function VerifyPanel({ agentId, open, cases, onClose, onFix }: VerifyPane
             关闭
           </Button>
         </div>
-      </SheetFooter>
-    </Sheet>
+      </div>
+    </RightPanel>
   )
 }

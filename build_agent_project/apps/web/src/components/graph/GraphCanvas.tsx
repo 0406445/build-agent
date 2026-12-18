@@ -19,7 +19,7 @@ import '@xyflow/react/dist/style.css'
 import type { GraphJSON, GraphNode } from '@shared/types'
 import { cn } from '@/lib/utils'
 
-type NodeStatus = 'idle' | 'active' | 'completed' | 'failed'
+type NodeStatus = 'idle' | 'active' | 'completed' | 'failed' | 'interrupted'
 
 interface GraphFlowNodeData extends Record<string, unknown> {
   label: string
@@ -35,6 +35,7 @@ export interface GraphCanvasProps {
   activeNodeIds?: string[]
   completedNodeIds?: string[]
   failedNodeIds?: string[]
+  interruptedNodeIds?: string[]
   onSubgraphClick?: (namespace: string) => void
   className?: string
 }
@@ -54,6 +55,7 @@ export function GraphCanvas({
   activeNodeIds = EMPTY_IDS,
   completedNodeIds = EMPTY_IDS,
   failedNodeIds = EMPTY_IDS,
+  interruptedNodeIds = EMPTY_IDS,
   onSubgraphClick,
   className,
 }: GraphCanvasProps) {
@@ -65,6 +67,7 @@ export function GraphCanvas({
           activeNodeIds={activeNodeIds}
           completedNodeIds={completedNodeIds}
           failedNodeIds={failedNodeIds}
+          interruptedNodeIds={interruptedNodeIds}
           onSubgraphClick={onSubgraphClick}
         />
       </ReactFlowProvider>
@@ -77,6 +80,7 @@ function GraphCanvasInner({
   activeNodeIds,
   completedNodeIds,
   failedNodeIds,
+  interruptedNodeIds,
   onSubgraphClick,
 }: Omit<GraphCanvasProps, 'className'>) {
   const { fitView } = useReactFlow()
@@ -97,8 +101,15 @@ function GraphCanvasInner({
         activeNodeIds ?? [],
         completedNodeIds ?? [],
         failedNodeIds ?? [],
+        interruptedNodeIds ?? [],
       ),
-    [graph, activeNodeIds, completedNodeIds, failedNodeIds],
+    [
+      graph,
+      activeNodeIds,
+      completedNodeIds,
+      failedNodeIds,
+      interruptedNodeIds,
+    ],
   )
 
   const [nodes, setNodes, onNodesChange] = useNodesState<GraphFlowNode>(
@@ -216,6 +227,8 @@ function statusClass(status: NodeStatus): string {
       return 'border-emerald-500/60 bg-emerald-950/30 text-emerald-100'
     case 'failed':
       return 'border-red-500/70 bg-red-950/40 text-red-200 ring-2 ring-red-500/20'
+    case 'interrupted':
+      return 'border-amber-500/70 bg-amber-950/30 text-amber-100 ring-2 ring-amber-500/20'
     default:
       return ''
   }
@@ -226,6 +239,7 @@ function resolveStatus(
   activeNodeIds: string[],
   completedNodeIds: string[],
   failedNodeIds: string[],
+  interruptedNodeIds: string[],
 ): NodeStatus {
   const keys = [
     node.id,
@@ -238,6 +252,7 @@ function resolveStatus(
     ids.some((id) => keys.includes(id))
 
   if (matches(failedNodeIds)) return 'failed'
+  if (matches(interruptedNodeIds)) return 'interrupted'
   if (matches(activeNodeIds)) return 'active'
   if (matches(completedNodeIds)) return 'completed'
   return 'idle'
@@ -248,6 +263,7 @@ function buildLayout(
   activeNodeIds: string[],
   completedNodeIds: string[],
   failedNodeIds: string[],
+  interruptedNodeIds: string[],
 ): { nodes: GraphFlowNode[]; edges: Edge[] } {
   const layout = new dagre.graphlib.Graph()
   layout.setDefaultEdgeLabel(() => ({}))
@@ -308,6 +324,7 @@ function buildLayout(
           activeNodeIds,
           completedNodeIds,
           failedNodeIds,
+          interruptedNodeIds,
         ),
       },
     }

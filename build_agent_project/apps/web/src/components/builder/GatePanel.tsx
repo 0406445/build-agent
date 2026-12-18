@@ -40,7 +40,7 @@ export function GatePanel({
 }: GatePanelProps) {
   return (
     <section
-      className="flex min-h-0 flex-col gap-3 xl:overflow-y-auto"
+      className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4"
       aria-label="需求与任务"
     >
       <RequirementSummaryCard

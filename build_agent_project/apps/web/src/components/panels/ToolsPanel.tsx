@@ -1,19 +1,14 @@
 import { useEffect, useState } from 'react'
 import {
-  ArrowUpRight,
   Braces,
   Loader2,
   Play,
   Wrench,
 } from 'lucide-react'
-import { Link, useParams } from 'react-router-dom'
 import type { ToolInfo, ToolTestResult } from '@shared/types'
 import { ApiClientError, getErrorMessage } from '@/api/client'
 import { listTools, testTool } from '@/api/tools'
 import { ErrorState, LoadingState } from '@/components/feedback/AsyncState'
-import { AgentIdentity } from '@/components/layout/AgentIdentity'
-import { AgentTabs } from '@/components/layout/AgentTabs'
-import { PageHeader } from '@/components/layout/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -31,8 +26,7 @@ import {
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 
-export function ToolsPage() {
-  const { agentId } = useParams<{ agentId: string }>()
+export function ToolsPanel({ agentId }: { agentId?: string }) {
   const [tools, setTools] = useState<ToolInfo[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -80,26 +74,11 @@ export function ToolsPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-6xl p-6">
-      <PageHeader
-        title="工具"
-        description="查看已发布版本暴露的工具，并用 JSON 参数做一次受限测试。"
-        actions={
-          <Button asChild variant="outline" size="sm" className="gap-1.5 font-normal text-neutral-300">
-            <Link to={`/agents/${agentId ?? ''}/builder`}>
-              进入 Builder
-              <ArrowUpRight className="size-3.5" />
-            </Link>
-          </Button>
-        }
-      />
-
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-b border-neutral-800 pb-2">
-        <AgentIdentity agentId={agentId} />
-        <AgentTabs agentId={agentId ?? ''} />
-      </div>
-
-      <div className="mt-5">
+    <div className="min-h-0 flex-1 overflow-y-auto p-4">
+      <p className="mb-3 text-[11px] leading-5 text-neutral-500">
+        查看已发布版本暴露的工具，并用 JSON 参数做一次受限测试。
+      </p>
+      <div>
         {loading ? (
           <LoadingState label="正在加载工具列表…" />
         ) : notReady ? (
@@ -124,7 +103,7 @@ export function ToolsPage() {
             </CardContent>
           </Card>
         ) : (
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="space-y-4">
             {tools.map((tool) => (
               <ToolCard key={tool.name} agentId={agentId ?? ''} tool={tool} />
             ))}

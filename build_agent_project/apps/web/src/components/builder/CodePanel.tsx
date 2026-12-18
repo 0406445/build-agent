@@ -166,7 +166,7 @@ export function CodePanel({
   }, [agentId, selectedPath, draftVersion])
 
   return (
-    <section className="flex min-h-[520px] flex-col overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/30 xl:min-h-0">
+    <section className="flex min-h-0 flex-1 flex-col overflow-hidden bg-neutral-900/20">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-800 px-3 py-2">
         <Tabs
           value={codeTab}

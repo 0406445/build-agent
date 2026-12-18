@@ -6,16 +6,21 @@ import {
   CheckCircle2,
   ClipboardList,
   Code2,
+  FileText,
+  FlaskConical,
   Gauge,
+  GitBranch,
   Hammer,
   KeyRound,
   Loader2,
   Pencil,
   Trash2,
   Unlock,
+  Wrench,
+  Workflow,
   XCircle,
 } from 'lucide-react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { Agent, Build, Requirement } from '@shared/types'
 import { deleteAgent, getAgent, updateAgent } from '@/api/agents'
 import type { BuilderSelfTestData, DraftDiff } from '@/api/builder'
@@ -37,12 +42,16 @@ import { DebugDrawer } from '@/components/builder/DebugDrawer'
 import { TestCasesDialog, type UserTestCase } from '@/components/builder/TestCasesDialog'
 import { VerifyPanel } from '@/components/builder/VerifyPanel'
 import { GatePanel } from '@/components/builder/GatePanel'
+import { GraphPanel } from '@/components/panels/GraphPanel'
+import { ToolsPanel } from '@/components/panels/ToolsPanel'
+import { VersionsPanel } from '@/components/panels/VersionsPanel'
 import type {
   BuildMode,
   BuildPhase,
   GraphPhase,
 } from '@/components/builder/types'
 import { AgentTabs } from '@/components/layout/AgentTabs'
+import { RightPanel } from '@/components/layout/RightPanel'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -61,9 +70,42 @@ const UUID_PATTERN =
 const POLL_INTERVAL_MS = 2000
 const POLL_TIMEOUT_MS = 10 * 60 * 1000
 
+type PanelKey =
+  | 'code'
+  | 'requirements'
+  | 'debug'
+  | 'graph'
+  | 'tools'
+  | 'versions'
+  | 'env'
+  | 'runtime'
+  | 'logs'
+  | 'verify'
+
+const PANEL_KEYS: PanelKey[] = [
+  'code',
+  'requirements',
+  'debug',
+  'graph',
+  'tools',
+  'versions',
+  'env',
+  'runtime',
+  'logs',
+  'verify',
+]
+
+function parsePanel(value: string | null): PanelKey | null {
+  return value && (PANEL_KEYS as string[]).includes(value)
+    ? (value as PanelKey)
+    : null
+}
+
 export function BuilderPage() {
   const { agentId } = useParams<{ agentId: string }>()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const panelParam = parsePanel(searchParams.get('panel'))
   const isRealAgentId = Boolean(agentId && UUID_PATTERN.test(agentId))
 
   const [requirement, setRequirement] = useState<Requirement | null>(null)
@@ -86,8 +128,9 @@ export function BuilderPage() {
   const [runtimeSaving, setRuntimeSaving] = useState(false)
   const [runtimeError, setRuntimeError] = useState<string | null>(null)
   const [runtimeNotice, setRuntimeNotice] = useState<string | null>(null)
-  const [runtimeDrawerOpen, setRuntimeDrawerOpen] = useState(false)
-  const [envDrawerOpen, setEnvDrawerOpen] = useState(false)
+  const [activePanel, setActivePanel] = useState<PanelKey | null>(() =>
+    parsePanel(searchParams.get('panel')),
+  )
   const [tasksReloadToken, setTasksReloadToken] = useState(0)
 
   const [buildPhase, setBuildPhase] = useState<BuildPhase>('idle')
@@ -96,17 +139,12 @@ export function BuilderPage() {
   const [buildError, setBuildError] = useState<string | null>(null)
   const [graphPhase, setGraphPhase] = useState<GraphPhase>('idle')
   const [graphNodeCount, setGraphNodeCount] = useState<number | null>(null)
-  const [logsOpen, setLogsOpen] = useState(false)
-  const [showCode, setShowCode] = useState(false)
-  const [showPanels, setShowPanels] = useState(false)
-  const [debugOpen, setDebugOpen] = useState(false)
   const [selfTest, setSelfTest] = useState<BuilderSelfTestData | null>(null)
   const [selfTestUnseen, setSelfTestUnseen] = useState(false)
   const [testDialogOpen, setTestDialogOpen] = useState(false)
   const [savingTestCases, setSavingTestCases] = useState(false)
   const [testCasesError, setTestCasesError] = useState<string | null>(null)
   const [testNotice, setTestNotice] = useState<string | null>(null)
-  const [verifyOpen, setVerifyOpen] = useState(false)
   const [verifyCases, setVerifyCases] = useState<UserTestCase[]>([])
   const [chatInjection, setChatInjection] = useState<{ id: number; content: string } | null>(null)
   const [draftDiff, setDraftDiff] = useState<DraftDiff | null>(null)
@@ -118,6 +156,23 @@ export function BuilderPage() {
   const mockTimerRef = useRef<number | null>(null)
   const pollBusyRef = useRef(false)
   const runTokenRef = useRef(0)
+
+  function openPanel(panel: PanelKey | null) {
+    setActivePanel(panel)
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current)
+        if (panel) next.set('panel', panel)
+        else next.delete('panel')
+        return next
+      },
+      { replace: true },
+    )
+  }
+
+  useEffect(() => {
+    setActivePanel(panelParam)
+  }, [panelParam, agentId])
 
   function clearPolling() {
     if (pollIntervalRef.current !== null) {
@@ -146,7 +201,7 @@ export function BuilderPage() {
     setBuildError(null)
     setGraphPhase('idle')
     setGraphNodeCount(null)
-    setLogsOpen(false)
+    setActivePanel((current) => (current === 'logs' ? null : current))
   }
 
   useEffect(() => {
@@ -157,15 +212,13 @@ export function BuilderPage() {
     setBuildError(null)
     setGraphPhase('idle')
     setGraphNodeCount(null)
-    setLogsOpen(false)
+    setActivePanel(null)
     setDraftDiff(null)
     setDraftVersion(0)
     setShowDiffVersion(0)
     setDraftDirty(false)
     setRequirement(null)
     setRequirementError(null)
-    setRuntimeDrawerOpen(false)
-    setEnvDrawerOpen(false)
     setTasksReloadToken(0)
     setSelfTest(null)
     setSelfTestUnseen(false)
@@ -355,7 +408,7 @@ export function BuilderPage() {
       setDesign(saved)
       setTestDialogOpen(false)
       setVerifyCases(cases)
-      setVerifyOpen(true)
+      openPanel('verify')
       setTestNotice(`已保存 ${cases.length} 条测试用例，开始验收。`)
       window.setTimeout(() => setTestNotice(null), 6000)
     } catch (err: unknown) {
@@ -626,14 +679,14 @@ export function BuilderPage() {
                 : 'Build 草稿'}
           </Button>
           <Button
-            variant="outline"
+            variant={activePanel === 'debug' ? 'secondary' : 'outline'}
             size="sm"
             onClick={() => {
-              setDebugOpen(true)
+              openPanel(activePanel === 'debug' ? null : 'debug')
               setSelfTestUnseen(false)
             }}
             title={
-              selfTestUnseen && !debugOpen
+              selfTestUnseen && activePanel !== 'debug'
                 ? '直接试跑当前草稿，不需要发布（有新的 Builder 自测结果）'
                 : '直接试跑当前草稿，不需要发布'
             }
@@ -641,7 +694,7 @@ export function BuilderPage() {
           >
             <Bug className="size-3.5" />
             调试
-            {selfTestUnseen && !debugOpen ? (
+            {selfTestUnseen && activePanel !== 'debug' ? (
               <span
                 className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-emerald-400"
                 aria-label="有新的自测结果"
@@ -649,46 +702,52 @@ export function BuilderPage() {
             ) : null}
           </Button>
           <Button
-            variant={showCode ? 'secondary' : 'outline'}
+            variant={activePanel === 'code' ? 'secondary' : 'outline'}
             size="sm"
-            onClick={() => setShowCode((value) => !value)}
-            title="显示/隐藏代码与 Diff"
+            onClick={() => openPanel(activePanel === 'code' ? null : 'code')}
+            title="打开/关闭代码与 Diff"
           >
             <Code2 className="size-3.5" />
             代码
           </Button>
           <Button
-            variant={showPanels ? 'secondary' : 'outline'}
+            variant={activePanel === 'requirements' ? 'secondary' : 'outline'}
             size="sm"
-            onClick={() => setShowPanels((value) => !value)}
-            title="显示/隐藏需求摘要与任务表"
+            onClick={() =>
+              openPanel(activePanel === 'requirements' ? null : 'requirements')
+            }
+            title="打开/关闭需求摘要与任务表"
           >
             <ClipboardList className="size-3.5" />
             需求/设计
           </Button>
           <Button
-            variant="outline"
+            variant={activePanel === 'env' ? 'secondary' : 'outline'}
             size="sm"
-            onClick={() => {
-              setEnvDrawerOpen(true)
-              setRuntimeDrawerOpen(false)
-            }}
+            onClick={() => openPanel(activePanel === 'env' ? null : 'env')}
             title="管理 Agent 环境变量"
           >
             <KeyRound className="size-3.5" />
             环境变量
           </Button>
           <Button
-            variant="outline"
+            variant={activePanel === 'runtime' ? 'secondary' : 'outline'}
             size="sm"
-            onClick={() => {
-              setRuntimeDrawerOpen(true)
-              setEnvDrawerOpen(false)
-            }}
+            onClick={() => openPanel(activePanel === 'runtime' ? null : 'runtime')}
             title="配置运行资源"
           >
             <Gauge className="size-3.5" />
             运行资源
+          </Button>
+          <Button
+            variant={activePanel === 'logs' ? 'secondary' : 'outline'}
+            size="sm"
+            disabled={!build}
+            onClick={() => openPanel(activePanel === 'logs' ? null : 'logs')}
+            title={build ? '查看构建日志' : '先执行构建后可查看日志'}
+          >
+            <FileText className="size-3.5" />
+            日志
           </Button>
           {isRealAgentId ? (
             <Button
@@ -706,7 +765,17 @@ export function BuilderPage() {
               删除
             </Button>
           ) : null}
-          <AgentTabs agentId={agentId ?? ''} />
+          <AgentTabs
+            agentId={agentId ?? ''}
+            activePanel={
+              activePanel === 'graph' ||
+              activePanel === 'tools' ||
+              activePanel === 'versions'
+                ? activePanel
+                : null
+            }
+            onOpenPanel={(panel) => openPanel(panel)}
+          />
         </div>
       </header>
 
@@ -725,33 +794,32 @@ export function BuilderPage() {
       ) : null}
 
       <div className="flex min-h-0 flex-1 flex-col xl:flex-row">
-        <div
-        className={cn(
-          'grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-3 overflow-y-auto p-3 xl:overflow-hidden',
-          showCode && showPanels
-            ? 'xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1.25fr)_minmax(0,0.9fr)]'
-            : showCode
-              ? 'xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]'
-              : showPanels
-                ? 'xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]'
-                : 'xl:grid-cols-1',
-        )}
-      >
-        <ChatPanel
-          agentId={agentId}
-          onDraftChanged={handleDraftChanged}
-          onTestIntent={() => {
-            setTestCasesError(null)
-            setTestDialogOpen(true)
-          }}
-          onSelfTest={(payload) => {
-            // Builder 在对话里自己跑自测脚本时只记录结果，不自动弹出调试抽屉
-            setSelfTest(payload)
-            setSelfTestUnseen(true)
-          }}
-          injectedMessage={chatInjection}
-        />
-        {showCode ? (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-3 [&>section]:min-h-0 [&>section]:flex-1">
+          <ChatPanel
+            agentId={agentId}
+            onDraftChanged={handleDraftChanged}
+            onTestIntent={() => {
+              setTestCasesError(null)
+              setTestDialogOpen(true)
+            }}
+            onSelfTest={(payload) => {
+              // Builder 在对话里自己跑自测脚本时只记录结果，不自动弹出调试抽屉
+              setSelfTest(payload)
+              setSelfTestUnseen(true)
+            }}
+            injectedMessage={chatInjection}
+          />
+        </div>
+
+        <RightPanel
+          open={activePanel === 'code'}
+          title="代码与 Diff"
+          icon={<Code2 className="size-4 text-neutral-400" />}
+          widthKey="code"
+          defaultWidth={720}
+          minWidth={420}
+          onClose={() => openPanel(null)}
+        >
           <CodePanel
             agentId={agentId}
             canBuild={Boolean(agentId) && !requirementLoading}
@@ -764,8 +832,17 @@ export function BuilderPage() {
             showDiffVersion={showDiffVersion}
             onBuild={handleBuild}
           />
-        ) : null}
-        {showPanels ? (
+        </RightPanel>
+
+        <RightPanel
+          open={activePanel === 'requirements'}
+          title="需求 / 设计"
+          icon={<ClipboardList className="size-4 text-neutral-400" />}
+          widthKey="requirements"
+          defaultWidth={480}
+          minWidth={360}
+          onClose={() => openPanel(null)}
+        >
           <GatePanel
             agentId={agentId}
             requirement={requirement}
@@ -774,14 +851,83 @@ export function BuilderPage() {
             onReloadRequirement={handleReloadRequirement}
             tasksReloadToken={tasksReloadToken}
           />
-        ) : null}
-        </div>
+        </RightPanel>
+
+        <RightPanel
+          open={activePanel === 'graph'}
+          title="流程图"
+          icon={<Workflow className="size-4 text-neutral-400" />}
+          widthKey="graph"
+          defaultWidth={720}
+          minWidth={440}
+          onClose={() => openPanel(null)}
+        >
+          <GraphPanel agentId={agentId} />
+        </RightPanel>
+
+        <RightPanel
+          open={activePanel === 'tools'}
+          title="工具"
+          icon={<Wrench className="size-4 text-neutral-400" />}
+          widthKey="tools"
+          defaultWidth={640}
+          minWidth={420}
+          onClose={() => openPanel(null)}
+        >
+          <ToolsPanel agentId={agentId} />
+        </RightPanel>
+
+        <RightPanel
+          open={activePanel === 'versions'}
+          title="版本"
+          icon={<GitBranch className="size-4 text-neutral-400" />}
+          widthKey="versions"
+          defaultWidth={560}
+          minWidth={420}
+          onClose={() => openPanel(null)}
+        >
+          <VersionsPanel agentId={agentId} />
+        </RightPanel>
 
         <DebugDrawer
           agentId={agentId}
-          open={debugOpen}
+          open={activePanel === 'debug'}
           selfTest={selfTest}
-          onClose={() => setDebugOpen(false)}
+          onClose={() => openPanel(null)}
+        />
+
+        <VerifyPanel
+          agentId={agentId}
+          open={activePanel === 'verify'}
+          cases={verifyCases}
+          onClose={() => openPanel(null)}
+          onFix={(report) => {
+            openPanel(null)
+            setChatInjection({ id: Date.now(), content: report })
+          }}
+        />
+
+        <BuildLogsDrawer
+          buildId={build?.id ?? null}
+          open={activePanel === 'logs' && build !== null}
+          onClose={() => openPanel(null)}
+        />
+
+        <EnvDrawer
+          agentId={agentId}
+          open={activePanel === 'env'}
+          onClose={() => openPanel(null)}
+        />
+
+        <RuntimeDrawer
+          open={activePanel === 'runtime'}
+          onClose={() => openPanel(null)}
+          config={runtimeConfig}
+          loading={runtimeLoading}
+          saving={runtimeSaving}
+          error={runtimeError}
+          notice={runtimeNotice}
+          onSave={handleSaveRuntimeConfig}
         />
       </div>
 
@@ -792,29 +938,6 @@ export function BuilderPage() {
         error={testCasesError}
         onClose={() => setTestDialogOpen(false)}
         onConfirm={handleTestCasesConfirm}
-      />
-
-      <VerifyPanel
-        agentId={agentId}
-        open={verifyOpen}
-        cases={verifyCases}
-        onClose={() => setVerifyOpen(false)}
-        onFix={(report) => {
-          setVerifyOpen(false)
-          setChatInjection({ id: Date.now(), content: report })
-        }}
-      />
-
-      <BuildLogsDrawer
-        buildId={build?.id ?? null}
-        open={logsOpen && build !== null}
-        onClose={() => setLogsOpen(false)}
-      />
-
-      <EnvDrawer
-        agentId={agentId}
-        open={envDrawerOpen}
-        onClose={() => setEnvDrawerOpen(false)}
       />
 
       <Dialog open={renameOpen} onOpenChange={setRenameOpen}>
@@ -887,16 +1010,6 @@ export function BuilderPage() {
         </DialogFooter>
       </Dialog>
 
-      <RuntimeDrawer
-        open={runtimeDrawerOpen}
-        onClose={() => setRuntimeDrawerOpen(false)}
-        config={runtimeConfig}
-        loading={runtimeLoading}
-        saving={runtimeSaving}
-        error={runtimeError}
-        notice={runtimeNotice}
-        onSave={handleSaveRuntimeConfig}
-      />
     </div>
   )
 }
