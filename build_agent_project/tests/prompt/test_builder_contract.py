@@ -36,18 +36,22 @@ def test_intent_routing_exists() -> None:
         assert (SKILLS / skill / "SKILL.md").is_file()
 
 
-def test_requirement_gate_matches_platform() -> None:
-    """平台只认 confirmed_at；口头同意不算确认；不得替用户确认。"""
-    assert "confirmed_at" in AGENTS
-    assert "按这个做" in AGENTS
-    assert "/requirement/confirm" in AGENTS
+def test_requirement_gate_removed_from_prompt() -> None:
+    """需求摘要只作上下文参考：不再要求用户点确认按钮，也没有平台门禁。"""
+    assert "需求摘要" in AGENTS
+    assert "不需要用户点任何确认按钮" in AGENTS
     assert "platform_requirement.mjs" in AGENTS
+    assert "confirmed_at" not in AGENTS
+    assert "/requirement/confirm" not in AGENTS
+    assert "平台门禁" not in AGENTS
 
 
-def test_requirement_card_is_injected_by_sidecar() -> None:
+def test_requirement_summary_is_injected_by_sidecar() -> None:
     sidecar = (ROOT / "services" / "builder" / "src" / "index.ts").read_text(encoding="utf-8")
     assert "[平台上下文]" in sidecar
-    assert "当前需求卡内容" in sidecar
+    assert "需求摘要" in sidecar
+    assert "平台门禁" not in sidecar
+    assert "confirmed_at" not in sidecar
 
 
 def test_self_review_contract() -> None:
@@ -58,14 +62,15 @@ def test_self_review_contract() -> None:
         assert key in review
 
 
-def test_delivery_summary_contract() -> None:
-    assert "交付摘要" in AGENTS
-    for field in ("阶段：", "上次交接：", "下一步：", "验证：", "自审："):
+def test_turn_summary_contract() -> None:
+    assert "本轮总结" in AGENTS
+    for field in ("改了什么：", "改动文件：", "验证：", "下一步：", "自审："):
         assert field in AGENTS
-    # 平台解析器必须同时认「交付摘要」与旧「施工日志」
+    # 平台解析器必须同时认「本轮总结」「交付摘要」与旧「施工日志」
     builder = (ROOT / "apps" / "api" / "app" / "api" / "routes" / "builder.py").read_text(
         encoding="utf-8"
     )
+    assert '"本轮总结"' in builder
     assert '"交付摘要"' in builder
     assert '"施工日志"' in builder
 
@@ -127,8 +132,9 @@ def test_no_stale_template_baseline() -> None:
 
 
 def test_legacy_skills_are_not_misleading() -> None:
-    # 旧仓库时代的 create-agent 已移除
-    assert not (SKILLS / "create-agent").exists()
+    # create-agent 是后来新增的合法 skill（子 Agent 协作）
+    assert (SKILLS / "create-agent").exists()
+    assert "`create-agent`" in AGENTS
 
     publish = _skill("publish")
     assert "curl -X" not in publish

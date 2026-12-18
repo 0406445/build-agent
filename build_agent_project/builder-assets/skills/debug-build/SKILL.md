@@ -64,4 +64,4 @@ uv run python -c "from agent.tools import TOOLS; print([t.name for t in TOOLS])"
 
 ## 验收
 
-修完后按 `test` skill 的 5 条命令全部通过，并把实际输出写进「交付摘要」的验证行。
+修完后按 `test` skill 的 5 条命令全部通过，并把实际输出写进「本轮总结」的验证行。

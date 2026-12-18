@@ -288,25 +288,31 @@ async def _run_builder_turn(
 
 
 def _extract_progress(text: str, files: list[dict[str, Any]]) -> dict[str, Any]:
-    """从 Builder 回复里解析「交付摘要」（兼容旧「施工日志」）；缺失时按本轮改动兜底。"""
-    # 取最后一个出现的标记，避免正文里提前提到「施工日志」时截错段落
-    start = max(text.rfind(marker) for marker in ("交付摘要", "施工日志"))
+    """从 Builder 回复里解析「本轮总结」（兼容旧「交付摘要」「施工日志」）；缺失时按本轮改动兜底。"""
+    # 取最后一个出现的标记，避免正文里提前提到「总结」时截错段落
+    start = max(text.rfind(marker) for marker in ("本轮总结", "交付摘要", "施工日志"))
     block = text[start:] if start >= 0 else text[-1200:]
 
-    def field(label: str) -> str | None:
-        match = re.search(rf"{label}\s*[：:]\s*([^\n]+)", block)
-        return match.group(1).strip() if match else None
+    def field(*labels: str) -> str | None:
+        for label in labels:
+            match = re.search(rf"{label}\s*[：:]\s*([^\n]+)", block)
+            if match and match.group(1).strip():
+                return match.group(1).strip()
+        return None
 
     phase = field("阶段")
+    change = field("改了什么", "变更")
     last = field("上次交接")
     nxt = field("下一步")
-    if not (phase or last or nxt):
+    if not (phase or last or nxt or change):
         phase = "implement" if files else "chat"
         last = f"修改了 {len(files)} 个文件" if files else "本轮没有代码改动"
         nxt = "明确下一步动作或进入验证"
         source = "derived"
     else:
         source = "builder"
+        phase = phase or ("implement" if files else "chat")
+        last = change or last or ""
     return {
         "phase": phase or "unknown",
         "last_handoff": last or "",

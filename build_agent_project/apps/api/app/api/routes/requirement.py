@@ -1,4 +1,7 @@
-"""需求确认路由：持久化 + Build 门禁。"""
+"""需求摘要路由：持久化。
+
+需求摘要只作为 Builder 对话的上下文参考，不再需要用户确认，也不拦 Build。
+"""
 
 from __future__ import annotations
 
@@ -37,7 +40,6 @@ def _out(draft: Draft) -> RequirementOut:
         open_questions=list(data.get("open_questions") or []),
         assumptions=list(data.get("assumptions") or []),
         acceptance=list(data.get("acceptance") or []),
-        confirmed_at=draft.requirement_confirmed_at,
     )
 
 
@@ -51,37 +53,7 @@ async def put_requirement(
     agent_id: uuid.UUID, payload: RequirementInput, session: Session
 ) -> RequirementOut:
     draft = await _draft(session, agent_id)
-    changed = payload.model_dump()
-    previous = draft.requirement or {}
-    if previous.get("goal") != changed.get("goal") or previous.get(
-        "acceptance"
-    ) != changed.get("acceptance"):
-        # 目标/验收标准变了，需要重新确认
-        draft.requirement_confirmed_at = None
-    draft.requirement = changed
-    draft.updated_at = datetime.now(timezone.utc)
-    await session.commit()
-    await session.refresh(draft)
-    return _out(draft)
-
-
-@router.post("/agents/{agent_id}/requirement/confirm", response_model=RequirementOut)
-async def confirm_requirement(agent_id: uuid.UUID, session: Session) -> RequirementOut:
-    draft = await _draft(session, agent_id)
-    requirement = draft.requirement or {}
-    unresolved = [
-        q for q in requirement.get("open_questions", []) if not q.get("resolved", False)
-    ]
-    if unresolved:
-        raise AppError(
-            "VALIDATION_ERROR",
-            f"{len(unresolved)} open question(s) must be resolved before confirmation",
-            status_code=400,
-            details={"open_questions": unresolved},
-        )
-    if not requirement.get("goal"):
-        raise AppError("VALIDATION_ERROR", "goal is required before confirmation", status_code=400)
-    draft.requirement_confirmed_at = datetime.now(timezone.utc)
+    draft.requirement = payload.model_dump()
     draft.updated_at = datetime.now(timezone.utc)
     await session.commit()
     await session.refresh(draft)

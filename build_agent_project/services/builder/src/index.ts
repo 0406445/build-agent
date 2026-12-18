@@ -318,30 +318,26 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
     controlPlaneHeaders["x-api-key"] = process.env.CONTROL_PLANE_TOKEN;
   }
 
-  // 需求卡未确认时，Builder 只能提问 / 写需求卡，不能改代码。
-  let requirementConfirmed = false;
+  // 需求摘要只作上下文参考，不再有确认门禁。
   let requirementCard: Json | null = null;
   try {
     const response = await fetch(`${controlPlaneUrl}/agents/${agentId}/requirement`, {
       headers: controlPlaneHeaders,
     });
     if (response.ok) {
-      const data = (await response.json()) as Json;
-      requirementConfirmed = Boolean(data.confirmed_at);
-      requirementCard = data;
+      requirementCard = (await response.json()) as Json;
     }
   } catch {
-    requirementConfirmed = false;
+    requirementCard = null;
   }
 
-  // 需求卡存在 DB 里、工作区没有对应文件：由平台注入到消息前缀，Builder 无需自己读
+  // 需求摘要存在 DB 里、工作区没有对应文件：由平台注入到消息前缀，Builder 无需自己读
   const cardText = JSON.stringify({
     goal: requirementCard?.goal ?? "",
     constraints: requirementCard?.constraints ?? [],
     assumptions: requirementCard?.assumptions ?? [],
     acceptance: requirementCard?.acceptance ?? [],
     open_questions: requirementCard?.open_questions ?? [],
-    confirmed_at: requirementCard?.confirmed_at ?? null,
   });
 
   // 任务板同样存在 DB；注入给 Builder，避免每轮重新 list
@@ -365,39 +361,23 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
     "只记录可交付的工作项，不要把闲聊、问答、澄清问题写成任务。",
   ].join("\n");
 
-  if (requirementConfirmed) {
-    args.push(
-      [
-        "[平台上下文] 需求卡（用户已确认）：",
-        cardText,
-        taskHint,
-        "需求卡已确认只代表整体业务方向已对齐，不代表本轮可以自动修改代码，也不需要重新确认整张需求卡。",
-        "每次修改代码前仍需确认具体修改点：",
-        "1) 只有用户本条消息明确说明要修改什么（对象、期望行为清晰），或明确确认了你上一轮提出的具体修改点，才允许修改代码/design.json/工作区 AGENTS.md；",
-        "2) 如果用户是在提问、让解释/分析/评审、反馈现象，或说「优化一下 / 完善一下 / 继续 / 你看着办」等模糊指令，本轮只回答或列出 1-3 条具体修改点请用户确认，禁止修改任何文件；",
-        "3) 禁止顺手修复用户没要求的问题；不确定时先问，不要动手；",
-        "4) 若用户最新消息与需求卡冲突，以用户最新消息为准，但改代码前仍按上述规则确认。",
-        "",
-        message,
-      ].join("\n"),
-    );
-  } else {
-    args.push(
-      [
-        "[平台门禁] 当前需求卡尚未确认（confirmed_at=null）。",
-        `当前需求卡内容：${cardText}`,
-        taskHint,
-        "本轮只允许：1) 在回复正文里向用户提问，不要调用 question/ask 工具；",
-        "2) 调用 scripts/platform_requirement.mjs 把已经聊清楚的需求写入需求卡；",
-        "3) 用 scripts/platform_tasks.mjs 维护任务板（只改任务，不改代码）。",
-        "禁止修改 agent/、design.json、AGENTS.md；禁止 build / 自测。",
-        "用户口头说「按这个做 / 你看着办」不算确认：请提醒用户在右侧需求卡点击确认，然后结束本轮。",
-        "用户只是打招呼或需求不清时，只问 1-3 个问题并结束本轮。",
-        "",
-        message,
-      ].join("\n"),
-    );
-  }
+  args.push(
+    [
+      "[平台上下文] 需求摘要（仅作背景参考，不需要用户点任何确认按钮）：",
+      cardText,
+      taskHint,
+      "需求摘要只代表目前聊清楚的业务方向，不代表本轮可以自动修改代码。",
+      "每次修改代码前在聊天里确认具体修改点：",
+      "1) 只有用户本条消息明确说明要修改什么（对象、期望行为清晰），或明确确认了你上一轮提出的具体修改点，才允许修改代码/design.json/工作区 AGENTS.md；",
+      "2) 如果用户是在提问、让解释/分析/评审、反馈现象，或说「优化一下 / 完善一下 / 继续 / 你看着办」等模糊指令，本轮只回答或列出 1-3 条具体修改点请用户确认，禁止修改任何文件；",
+      "3) 禁止顺手修复用户没要求的问题；不确定时先问，不要动手；",
+      "4) 若用户最新消息与需求摘要冲突，以用户最新消息为准，但改代码前仍按上述规则确认。",
+      "要做的事直接写在聊天回复里；不要要求用户去点任何确认按钮。用户回复确认后，下一轮直接实施。",
+      "每轮修改完代码/design.json/工作区 AGENTS.md 后，在回复最后按「本轮总结」格式做总结。",
+      "",
+      message,
+    ].join("\n"),
+  );
 
   const initialTree = await snapshotTree(authoring);
 
@@ -525,15 +505,7 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
     if (requestId && active.get(requestId) === child) active.delete(requestId);
     const finalTree = await snapshotTree(authoring);
     const codeChanged = treeChanged(initialTree, finalTree);
-    if (!requirementConfirmed) {
-      // 需求未确认：代码改动不落盘，只保留 API 写入的需求卡。
-      if (codeChanged) {
-        sse(res, "text", {
-          delta:
-            "\n\n> 平台提醒：需求卡尚未确认，本轮对代码的修改没有保存。请先在右侧需求卡确认需求。",
-        });
-      }
-    } else {
+    if (codeChanged) {
       try {
         await syncBack(authoring, workspace);
       } catch (err) {

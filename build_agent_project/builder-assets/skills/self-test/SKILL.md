@@ -55,7 +55,7 @@ done: status=success
 
 ## 交付
 
-把关键输出写进「交付摘要」的验证行，例如：
+把关键输出写进「本轮总结」的验证行，例如：
 
 ```text
 验证：node scripts/platform_selftest.mjs --input "我要报销 800 元"

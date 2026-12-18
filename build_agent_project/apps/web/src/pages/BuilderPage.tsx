@@ -10,7 +10,6 @@ import {
   Hammer,
   KeyRound,
   Loader2,
-  Lock,
   Unlock,
   XCircle,
 } from 'lucide-react'
@@ -27,10 +26,7 @@ import {
 import { createBuild, getBuild } from '@/api/builds'
 import { ApiClientError, getErrorMessage } from '@/api/client'
 import { getDraftGraph } from '@/api/graph'
-import {
-  confirmRequirement,
-  getRequirement,
-} from '@/api/requirement'
+import { getRequirement } from '@/api/requirement'
 import { BuildLogsDrawer } from '@/components/builder/BuildLogsDrawer'
 import { EnvDrawer, RuntimeDrawer } from '@/components/builder/AgentSettings'
 import { ChatPanel } from '@/components/builder/ChatPanel'
@@ -63,10 +59,6 @@ export function BuilderPage() {
   const [agentLoaded, setAgentLoaded] = useState(false)
   const [requirementLoading, setRequirementLoading] = useState(true)
   const [requirementError, setRequirementError] = useState<string | null>(null)
-  const [requirementNotice, setRequirementNotice] = useState<string | null>(
-    null,
-  )
-  const [confirmingRequirement, setConfirmingRequirement] = useState(false)
   const [requirementReloadToken, setRequirementReloadToken] = useState(0)
   const [design, setDesign] = useState<DesignPayload | null>(null)
   const [designReloadToken, setDesignReloadToken] = useState(0)
@@ -153,8 +145,6 @@ export function BuilderPage() {
     setDraftDirty(false)
     setRequirement(null)
     setRequirementError(null)
-    setRequirementNotice(null)
-    setConfirmingRequirement(false)
     setRuntimeDrawerOpen(false)
     setEnvDrawerOpen(false)
     setTasksReloadToken(0)
@@ -266,28 +256,6 @@ export function BuilderPage() {
     }
   }
 
-  const requirementConfirmed = Boolean(requirement?.confirmed_at)
-
-  function handleConfirmRequirement() {
-    if (!agentId || confirmingRequirement) return
-
-    setConfirmingRequirement(true)
-    setRequirementError(null)
-    setRequirementNotice(null)
-
-    void confirmRequirement(agentId)
-      .then((confirmed) => {
-        setRequirement(confirmed)
-        setRequirementNotice('需求已确认')
-      })
-      .catch((err: unknown) => {
-        setRequirementError(getErrorMessage(err))
-      })
-      .finally(() => {
-        setConfirmingRequirement(false)
-      })
-  }
-
   function handleReloadRequirement() {
     setRequirementReloadToken((token) => token + 1)
   }
@@ -368,7 +336,7 @@ export function BuilderPage() {
   }
 
   function handleBuild() {
-    if (!requirementConfirmed || buildPhase === 'building') return
+    if (buildPhase === 'building') return
 
     if (!agentId || !isRealAgentId) {
       handleMockBuild()
@@ -399,12 +367,9 @@ export function BuilderPage() {
         if (token !== runTokenRef.current) return
         setBuildPhase('failed')
         setBuildError(
-          err instanceof ApiClientError &&
-            String(err.code) === 'REQUIREMENT_NOT_CONFIRMED'
-            ? '需求尚未确认，请先在右侧保存并确认需求。'
-            : err instanceof ApiClientError && err.status === 404
-              ? '后端无此 Agent（404），可切换到 Mock 演示。'
-              : getErrorMessage(err),
+          err instanceof ApiClientError && err.status === 404
+            ? '后端无此 Agent（404），可切换到 Mock 演示。'
+            : getErrorMessage(err),
         )
       })
   }
@@ -500,14 +465,12 @@ export function BuilderPage() {
           ? '构建失败'
           : buildPhase === 'timeout'
             ? '构建超时'
-            : requirementConfirmed
-              ? '可构建'
-              : '需求确认中'
+            : '可构建'
 
   const statusVariant: 'warning' | 'success' | 'destructive' =
     buildPhase === 'failed' || buildPhase === 'timeout'
       ? 'destructive'
-      : buildPhase === 'building' || !requirementConfirmed
+      : buildPhase === 'building'
         ? 'warning'
         : 'success'
 
@@ -545,10 +508,8 @@ export function BuilderPage() {
                   <CheckCircle2 className="size-3" />
                 ) : buildPhase === 'failed' || buildPhase === 'timeout' ? (
                   <XCircle className="size-3" />
-                ) : requirementConfirmed ? (
-                  <Unlock className="size-3" />
                 ) : (
-                  <Lock className="size-3" />
+                  <Unlock className="size-3" />
                 )}
                 {statusLabel}
               </Badge>
@@ -569,18 +530,11 @@ export function BuilderPage() {
           <Button
             size="sm"
             onClick={() => void handleBuild()}
-            disabled={
-              !agentId ||
-              !requirementConfirmed ||
-              requirementLoading ||
-              buildPhase === 'building'
-            }
+            disabled={!agentId || buildPhase === 'building'}
             title={
-              !requirementConfirmed
-                ? '请先在右侧确认需求，才能构建草稿'
-                : buildPhase === 'building'
-                  ? '正在构建'
-                  : '构建草稿（不影响线上版本）'
+              buildPhase === 'building'
+                ? '正在构建'
+                : '构建草稿（不影响线上版本）'
             }
           >
             {buildPhase === 'building' ? (
@@ -707,7 +661,7 @@ export function BuilderPage() {
         {showCode ? (
           <CodePanel
             agentId={agentId}
-            canBuild={requirementConfirmed && !requirementLoading}
+            canBuild={Boolean(agentId) && !requirementLoading}
             buildPhase={buildPhase}
             buildMode={buildMode}
             build={build}
@@ -724,10 +678,7 @@ export function BuilderPage() {
             requirement={requirement}
             requirementLoading={requirementLoading}
             requirementError={requirementError}
-            requirementNotice={requirementNotice}
-            confirmingRequirement={confirmingRequirement}
             onReloadRequirement={handleReloadRequirement}
-            onConfirmRequirement={handleConfirmRequirement}
             tasksReloadToken={tasksReloadToken}
           />
         ) : null}

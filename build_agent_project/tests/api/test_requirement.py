@@ -1,4 +1,4 @@
-"""需求确认门禁：GET/PUT requirement、confirm、build 409。"""
+"""需求摘要：GET/PUT requirement，不再有确认门禁，也不拦 Build。"""
 
 from __future__ import annotations
 
@@ -14,13 +14,21 @@ async def test_new_agent_requirement_empty(client: httpx.AsyncClient, agent: dic
     assert resp.status_code == 200
     body = resp.json()
     assert not body["goal"]
-    assert body["confirmed_at"] is None
+    assert "confirmed_at" not in body
 
 
-async def test_build_blocked_until_confirmed(client: httpx.AsyncClient, agent: dict) -> None:
+async def test_build_not_blocked_by_requirement(
+    client: httpx.AsyncClient, agent: dict, monkeypatch
+) -> None:
+    """需求摘要不再是门禁：没写需求摘要也能发起 Build。"""
+    import app.api.routes.builds as builds_module
+
+    async def _noop(*_args, **_kwargs) -> None:
+        return None
+
+    monkeypatch.setattr(builds_module, "run_build", _noop)
     resp = await client.post(f"/api/agents/{agent['id']}/builds", json={})
-    assert resp.status_code == 409
-    assert resp.json()["error"]["code"] == "REQUIREMENT_NOT_CONFIRMED"
+    assert resp.status_code == 202
 
 
 async def test_requirement_lifecycle(client: httpx.AsyncClient, agent: dict) -> None:
@@ -34,53 +42,25 @@ async def test_requirement_lifecycle(client: httpx.AsyncClient, agent: dict) -> 
         open_questions=[{"text": "支持退款吗？", "resolved": False}],
     )
     assert resp.status_code == 200
-    assert resp.json()["confirmed_at"] is None
+    body = resp.json()
+    assert body["goal"] == "回答订单问题"
+    assert body["open_questions"][0]["text"] == "支持退款吗？"
 
-    # 有未解决问题 -> 400
-    resp = await client.post(f"/api/agents/{aid}/requirement/confirm")
-    assert resp.status_code == 400
-    assert resp.json()["error"]["code"] == "VALIDATION_ERROR"
-
-    # 解决后 confirm -> 200
-    resp = await _put(
-        client,
-        aid,
-        goal="回答订单问题",
-        acceptance=["能查询订单"],
-        open_questions=[{"text": "支持退款吗？", "resolved": True}],
-    )
-    assert resp.status_code == 200
-    resp = await client.post(f"/api/agents/{aid}/requirement/confirm")
-    assert resp.status_code == 200
-    assert resp.json()["confirmed_at"] is not None
-
-    # 只改 constraints 不重置
-    resp = await _put(
-        client,
-        aid,
-        goal="回答订单问题",
-        acceptance=["能查询订单"],
-        open_questions=[{"text": "支持退款吗？", "resolved": True}],
-        constraints=["仅中文"],
-    )
-    assert resp.status_code == 200
-    assert resp.json()["confirmed_at"] is not None
-    assert (await client.get(f"/api/agents/{aid}/requirement")).json()["confirmed_at"] is not None
-
-    # 改 goal 重置
     resp = await _put(
         client,
         aid,
         goal="回答订单与物流问题",
-        acceptance=["能查询订单"],
+        acceptance=["能查询订单", "能查物流"],
         open_questions=[{"text": "支持退款吗？", "resolved": True}],
         constraints=["仅中文"],
     )
     assert resp.status_code == 200
-    assert resp.json()["confirmed_at"] is None
+    fetched = (await client.get(f"/api/agents/{aid}/requirement")).json()
+    assert fetched["goal"] == "回答订单与物流问题"
+    assert fetched["constraints"] == ["仅中文"]
+    assert fetched["open_questions"][0]["resolved"] is True
 
 
-async def test_confirm_empty_goal_rejected(client: httpx.AsyncClient, agent: dict) -> None:
+async def test_confirm_endpoint_removed(client: httpx.AsyncClient, agent: dict) -> None:
     resp = await client.post(f"/api/agents/{agent['id']}/requirement/confirm")
-    assert resp.status_code == 400
-    assert resp.json()["error"]["code"] == "VALIDATION_ERROR"
+    assert resp.status_code in (404, 405)

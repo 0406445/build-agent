@@ -24,13 +24,11 @@ test('vertical slice: agent -> build -> publish -> graph -> tools', async ({
     })
     expect(cr.status()).toBe(202)
 
-    // requirement gate: must be confirmed before build
+    // requirement summary is optional context now; build is no longer gated on it
     const rqr = await request.put(`${API}/agents/${agentId}/requirement`, {
       data: { goal: 'e2e vertical slice agent', acceptance: ['build succeeds'] },
     })
     expect(rqr.status()).toBe(200)
-    const rcr = await request.post(`${API}/agents/${agentId}/requirement/confirm`)
-    expect(rcr.status()).toBe(200)
 
     const br = await request.post(`${API}/agents/${agentId}/builds`, { data: {} })
     expect(br.status()).toBe(202)
@@ -52,8 +50,9 @@ test('vertical slice: agent -> build -> publish -> graph -> tools', async ({
     await page.goto('/agents')
     await page.getByText(agentName).first().click()
     await expect(page).toHaveURL(new RegExp(`/agents/${agentId}/builder`))
-    // requirement was confirmed via API above, so the gate panel shows the confirmed state
-    await expect(page.getByRole('button', { name: '需求已确认' })).toBeVisible()
+    // 需求摘要不再有确认按钮：打开面板应看到只读的需求摘要卡片
+    await page.getByRole('button', { name: '需求/设计' }).click()
+    await expect(page.getByText('需求摘要').first()).toBeVisible()
 
     // ---- versions: publish ----
     await page.goto(`/agents/${agentId}/versions`)

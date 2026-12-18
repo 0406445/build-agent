@@ -1,7 +1,7 @@
 import type { Requirement } from '@shared/types'
-import { apiGet, apiPost, apiPut } from './client'
+import { apiGet, apiPut } from './client'
 
-export type RequirementInput = Omit<Requirement, 'confirmed_at'>
+export type RequirementInput = Requirement
 
 export function getRequirement(agentId: string): Promise<Requirement> {
   return apiGet<Requirement>(
@@ -16,11 +16,5 @@ export function saveRequirement(
   return apiPut<Requirement, RequirementInput>(
     `/agents/${encodeURIComponent(agentId)}/requirement`,
     body,
-  )
-}
-
-export function confirmRequirement(agentId: string): Promise<Requirement> {
-  return apiPost<Requirement>(
-    `/agents/${encodeURIComponent(agentId)}/requirement/confirm`,
   )
 }

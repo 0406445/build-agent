@@ -16,7 +16,6 @@ import { Button } from '@/components/ui/button'
 import {
   Card,
   CardContent,
-  CardFooter,
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
@@ -27,10 +26,7 @@ interface GatePanelProps {
   requirement: Requirement | null
   requirementLoading: boolean
   requirementError: string | null
-  requirementNotice: string | null
-  confirmingRequirement: boolean
   onReloadRequirement: () => void
-  onConfirmRequirement: () => void
   tasksReloadToken: number
 }
 
@@ -39,10 +35,7 @@ export function GatePanel({
   requirement,
   requirementLoading,
   requirementError,
-  requirementNotice,
-  confirmingRequirement,
   onReloadRequirement,
-  onConfirmRequirement,
   tasksReloadToken,
 }: GatePanelProps) {
   return (
@@ -54,10 +47,7 @@ export function GatePanel({
         requirement={requirement}
         loading={requirementLoading}
         error={requirementError}
-        notice={requirementNotice}
-        confirming={confirmingRequirement}
         onReload={onReloadRequirement}
-        onConfirm={onConfirmRequirement}
       />
       <TasksCard agentId={agentId} reloadToken={tasksReloadToken} />
     </section>
@@ -68,28 +58,18 @@ function RequirementSummaryCard({
   requirement,
   loading,
   error,
-  notice,
-  confirming,
   onReload,
-  onConfirm,
 }: {
   requirement: Requirement | null
   loading: boolean
   error: string | null
-  notice: string | null
-  confirming: boolean
   onReload: () => void
-  onConfirm: () => void
 }) {
-  const confirmed = Boolean(requirement?.confirmed_at)
   const goal = requirement?.goal ?? ''
   const constraints = requirement?.constraints ?? []
   const assumptions = requirement?.assumptions ?? []
   const acceptance = requirement?.acceptance ?? []
   const questions: OpenQuestion[] = requirement?.open_questions ?? []
-  const unresolved = questions.filter((question) => !question.resolved).length
-  const canConfirm =
-    Boolean(goal.trim()) && unresolved === 0 && !confirming && !loading
 
   return (
     <Card className="bg-neutral-900/40">
@@ -101,15 +81,13 @@ function RequirementSummaryCard({
           <CardTitle>需求摘要</CardTitle>
         </div>
         <div className="flex items-center gap-1.5">
-          <Badge variant={confirmed ? 'success' : 'warning'}>
-            {confirmed ? '已确认' : '待确认'}
-          </Badge>
+          <Badge variant="secondary">仅作参考</Badge>
           <Button
             variant="ghost"
             size="sm"
             className="h-7 px-2"
             onClick={onReload}
-            title="刷新需求"
+            title="刷新需求摘要"
           >
             <RefreshCw className="size-3" />
           </Button>
@@ -191,60 +169,15 @@ function RequirementSummaryCard({
                 </ul>
               )}
             </SummaryBlock>
+
+            {error ? (
+              <p className="break-words text-[11px] leading-5 text-red-400">
+                {error}
+              </p>
+            ) : null}
           </>
         )}
       </CardContent>
-
-      <CardFooter className="flex-col items-stretch gap-2 px-4 pb-4">
-        {notice ? (
-          <p className="flex items-center gap-1.5 text-[11px] text-emerald-400">
-            <CheckCircle2 className="size-3.5" />
-            {notice}
-          </p>
-        ) : null}
-        {error ? (
-          <p className="break-words text-[11px] leading-5 text-red-400">
-            {error}
-          </p>
-        ) : null}
-        {confirmed ? (
-          <p className="text-center text-[10px] leading-4 text-neutral-600">
-            确认于{' '}
-            {requirement?.confirmed_at
-              ? formatDateTime(requirement.confirmed_at)
-              : '—'}
-          </p>
-        ) : (
-          <>
-            <Button
-              size="sm"
-              onClick={onConfirm}
-              disabled={!canConfirm}
-              title={
-                !goal.trim()
-                  ? '请先让 Builder 补全需求目标'
-                  : unresolved > 0
-                    ? `还有 ${unresolved} 个待确认问题`
-                    : undefined
-              }
-            >
-              {confirming ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : (
-                <CheckCircle2 className="size-3.5" />
-              )}
-              确认需求
-            </Button>
-            <p className="text-center text-[10px] leading-4 text-neutral-600">
-              {!goal.trim()
-                ? '需求卡还没有目标。在对话里告诉 Builder 要做什么。'
-                : unresolved > 0
-                  ? `还有 ${unresolved} 个待确认问题，回答后由 Builder 写入需求卡。`
-                  : '确认需求后才能 Build 草稿。'}
-            </p>
-          </>
-        )}
-      </CardFooter>
     </Card>
   )
 }

@@ -1,8 +1,6 @@
-"""需求确认 schema（CONTRACTS §2.2.1）。"""
+"""需求摘要 schema（仅作上下文参考，不再有确认门禁）。"""
 
 from __future__ import annotations
-
-from datetime import datetime
 
 from pydantic import BaseModel, Field
 
@@ -21,4 +19,4 @@ class RequirementInput(BaseModel):
 
 
 class RequirementOut(RequirementInput):
-    confirmed_at: datetime | None = None
+    pass

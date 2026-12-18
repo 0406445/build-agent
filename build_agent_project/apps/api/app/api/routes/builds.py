@@ -127,12 +127,6 @@ async def create_build(
 ) -> BuildOut:
     await _get_agent(session, agent_id)
     draft = await _get_draft(session, agent_id)
-    if draft.requirement_confirmed_at is None:
-        raise AppError(
-            "REQUIREMENT_NOT_CONFIRMED",
-            "requirement is not confirmed; confirm it before building",
-            status_code=409,
-        )
 
     if payload.agent_version_id is not None:
         version = await session.get(AgentVersion, payload.agent_version_id)

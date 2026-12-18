@@ -52,7 +52,7 @@ description: 在写代码前梳理业务场景与流程，写入工作区 design
 
 ## 步骤
 
-1. 从需求卡和对话里列出候选场景；
+1. 从需求摘要和对话里列出候选场景；
 2. 每个场景给一个归属：`active` / `merged` / `out_of_scope`；
 3. active/merged 场景必须写 trigger、input、result、boundary、acceptance；
 4. 每个 active 场景画 Stage 状态迁移，必须包含失败/等待和下一步；

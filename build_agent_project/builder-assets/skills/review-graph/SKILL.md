@@ -36,7 +36,7 @@ uv run python -c "from agent.graph import NODE_LABELS, EDGE_LABELS; print(NODE_L
 
 ## 交付
 
-在「交付摘要」的「自审」行写三段：
+在「本轮总结」的「自审」行写三段：
 
 - **自审结论**：通过 / 建议拆分
 - **拆分点（如有）**：哪个流程应该拆成子图，为什么

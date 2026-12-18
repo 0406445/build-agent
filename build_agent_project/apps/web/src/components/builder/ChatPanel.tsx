@@ -12,6 +12,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ClipboardList,
   Copy,
   GitBranch,
   History,
@@ -970,7 +971,7 @@ export function ChatPanel({
             阶段：{session.progress.phase ?? 'unknown'}
           </span>
           <span className="truncate" title={session.progress.last_handoff}>
-            上次交接：{session.progress.last_handoff || '—'}
+            上次总结：{session.progress.last_handoff || '—'}
           </span>
           <span className="truncate" title={session.progress.next}>
             下一步：{session.progress.next || '—'}
@@ -1241,7 +1242,7 @@ function MessageItem({
             isUser ? (
               <p className="whitespace-pre-wrap break-words">{message.content}</p>
             ) : (
-              <MarkdownContent content={message.content} />
+              <AssistantContent message={message} />
             )
           ) : message.streaming ? (
             <p className="flex items-center gap-1.5 text-neutral-500">
@@ -1314,6 +1315,110 @@ function MessageItem({
             ) : null}
           </div>
         ) : null}
+      </div>
+    </div>
+  )
+}
+
+function AssistantContent({ message }: { message: ChatMessage }) {
+  const { body, summary } = splitMessageSummary(message.content)
+  const editedFiles = message.codeChanged
+    ? summarizeTools(message.tools ?? []).files
+    : []
+  return (
+    <>
+      {body ? <MarkdownContent content={body} /> : null}
+      {summary ? (
+        <TurnSummary raw={summary} />
+      ) : message.codeChanged ? (
+        <TurnSummary files={editedFiles} />
+      ) : null}
+    </>
+  )
+}
+
+interface SummaryEntry {
+  label: string
+  value: string
+}
+
+/** 把回复末尾的「本轮总结 / 交付摘要 / 施工日志」段落从正文里拆出来 */
+function splitMessageSummary(content: string): {
+  body: string
+  summary: string | null
+} {
+  const pattern = /(?:^|\n)##\s*(?:本轮总结|交付摘要|施工日志)\s*(?:\n|$)/g
+  let lastIndex = -1
+  let lastEnd = -1
+  for (const match of content.matchAll(pattern)) {
+    lastIndex = match.index ?? -1
+    lastEnd = lastIndex + match[0].length
+  }
+  if (lastIndex < 0) return { body: content, summary: null }
+  return {
+    body: content.slice(0, lastIndex).trimEnd(),
+    summary: content.slice(lastEnd).trim(),
+  }
+}
+
+function parseSummaryEntries(raw: string): SummaryEntry[] {
+  const entries: SummaryEntry[] = []
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    const match = trimmed.match(
+      /^(?:[-*]\s*)?([^：:\s][^：:]{0,11})[：:]\s*(.*)$/,
+    )
+    if (match) {
+      const label = match[1].trim().replace(/^\*+|\*+$/g, '')
+      entries.push({ label, value: match[2].trim() })
+    } else if (entries.length > 0) {
+      const previous = entries[entries.length - 1]
+      previous.value = previous.value ? `${previous.value}\n${trimmed}` : trimmed
+    } else {
+      entries.push({ label: '', value: trimmed })
+    }
+  }
+  return entries
+}
+
+function TurnSummary({ raw, files }: { raw?: string; files?: string[] }) {
+  const entries = raw ? parseSummaryEntries(raw) : []
+  if (entries.length === 0) {
+    const fallbackFiles = files ?? []
+    entries.push({
+      label: '改了什么',
+      value:
+        fallbackFiles.length > 0
+          ? `修改了 ${fallbackFiles.length} 个文件（Builder 未输出本轮总结）`
+          : '已修改代码（Builder 未输出本轮总结）',
+    })
+    if (fallbackFiles.length > 0) {
+      entries.push({ label: '改动文件', value: fallbackFiles.join('，') })
+    }
+  }
+  return (
+    <div className="mt-2 max-w-full rounded-lg border border-neutral-800 bg-neutral-950/60 px-3 py-2">
+      <p className="flex items-center gap-1.5 text-[10px] font-medium text-neutral-500">
+        <ClipboardList className="size-3 text-emerald-400/80" />
+        本轮总结
+      </p>
+      <div className="mt-1.5 space-y-1">
+        {entries.map((entry, index) => (
+          <div
+            key={`${entry.label}-${index}`}
+            className="flex gap-2 text-[11px] leading-5"
+          >
+            {entry.label ? (
+              <span className="w-16 shrink-0 text-neutral-500">
+                {entry.label}
+              </span>
+            ) : null}
+            <span className="min-w-0 whitespace-pre-wrap break-words text-neutral-300">
+              {entry.value || '—'}
+            </span>
+          </div>
+        ))}
       </div>
     </div>
   )

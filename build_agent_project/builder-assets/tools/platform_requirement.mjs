@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 把 Builder 已经聊清楚的需求写入「需求卡」（不确认）。
+ * 把 Builder 已经聊清楚的需求写入「需求摘要」（仅作上下文参考，不需要确认）。
  *
  * 用法（由 Builder sidecar 注入到 scripts/，不写回 Agent 工作区）：
  *   node scripts/platform_requirement.mjs <<'JSON'
@@ -12,7 +12,7 @@
  *   CONTROL_PLANE_URL   Control Plane API 根地址
  *   CONTROL_PLANE_TOKEN 可选，X-API-Key
  *
- * 只写需求卡，不调用 /confirm；确认必须由用户在 UI 点击。
+ * 只写需求摘要，不再有确认流程。
  */
 
 import process from "node:process";
@@ -62,14 +62,13 @@ const response = await fetch(`${BASE}/agents/${AGENT_ID}/requirement`, {
 });
 
 const text = await response.text();
-if (!response.ok) fail(`需求卡写入失败: HTTP ${response.status}`, text.slice(0, 800));
+if (!response.ok) fail(`需求摘要写入失败: HTTP ${response.status}`, text.slice(0, 800));
 
 const data = JSON.parse(text);
 console.log(
   JSON.stringify({
     ok: true,
     goal: data.goal,
-    confirmed_at: data.confirmed_at ?? null,
     open_questions: (data.open_questions ?? []).filter((item) => !item.resolved).length,
   }),
 );

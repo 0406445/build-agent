@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -31,13 +32,30 @@ async def test_branch_from_message(
     first = uuid.uuid4()
     second = uuid.uuid4()
     third = uuid.uuid4()
+    base_time = datetime.now(timezone.utc)
     db.add_all(
         [
-            BuilderMessage(id=first, session_id=sid, role="user", content="第一问"),
             BuilderMessage(
-                id=second, session_id=sid, role="assistant", content="第一答"
+                id=first,
+                session_id=sid,
+                role="user",
+                content="第一问",
+                created_at=base_time,
             ),
-            BuilderMessage(id=third, session_id=sid, role="user", content="第二问"),
+            BuilderMessage(
+                id=second,
+                session_id=sid,
+                role="assistant",
+                content="第一答",
+                created_at=base_time + timedelta(seconds=1),
+            ),
+            BuilderMessage(
+                id=third,
+                session_id=sid,
+                role="user",
+                content="第二问",
+                created_at=base_time + timedelta(seconds=2),
+            ),
         ]
     )
     await db.commit()

@@ -252,7 +252,6 @@ export interface Requirement {
   open_questions: OpenQuestion[];
   assumptions: string[];
   acceptance: string[];
-  confirmed_at: ISODateTime | null;
 }
 
 export interface ToolInfo {

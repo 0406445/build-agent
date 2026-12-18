@@ -63,7 +63,7 @@ env -u OLLAMA_API_KEY -u LLM_API_KEY -u LLM_BASE_URL -u LLM_PROVIDER \
 
 ## 交付
 
-把命令和实际输出写进「交付摘要」的「验证：」行，例如：
+把命令和实际输出写进「本轮总结」的「验证：」行，例如：
 
 ```text
 验证：uv run python -c "...get_graph..." -> 4 4 ['__end__','__start__','agent','tools']

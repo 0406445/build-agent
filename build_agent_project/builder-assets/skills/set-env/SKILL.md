@@ -48,4 +48,4 @@ def call_service(query: str) -> dict:
 ## 交付
 
 - 设置好 env 后告诉用户变量名列表（不显示值），并提示下次运行/自测生效；
-- 若同时改了代码，附「交付摘要」；验证用 `test` 或 `self-test`。
+- 若同时改了代码，附「本轮总结」；验证用 `test` 或 `self-test`。
