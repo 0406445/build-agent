@@ -8,13 +8,14 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import socket
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import asyncpg
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +25,12 @@ from app.models.agent import Agent, AgentVersion
 from app.models.runtime import RuntimeInstance
 
 INTERNAL_PORT = 2026
+ACTIVE_RUNTIME_STATUSES = ("starting", "ready", "unhealthy")
+
+logger = logging.getLogger(__name__)
+
+# 串行化 draft 运行时的淘汰 + 启动，避免并发请求同时越过实例上限。
+_DRAFT_START_LOCK = asyncio.Lock()
 
 
 class RuntimeErrorApp(AppError):
@@ -106,8 +113,172 @@ async def _wait_ready(base_url: str, timeout: int) -> bool:
     return False
 
 
+async def _stop_instances(
+    session: AsyncSession, instances: list[RuntimeInstance]
+) -> int:
+    stopped = 0
+    for instance in instances:
+        try:
+            await stop_runtime(session, instance)
+            stopped += 1
+        except Exception:  # noqa: BLE001 - 单个旧运行时清理失败不应阻断新的启动
+            logger.warning(
+                "failed to stop runtime %s (%s)",
+                instance.agent_version_id,
+                instance.kind,
+                exc_info=True,
+            )
+    return stopped
+
+
+async def stop_other_draft_runtimes(
+    session: AsyncSession,
+    agent_id: uuid.UUID,
+    keep_version_id: uuid.UUID | None = None,
+) -> int:
+    """停掉同一 Agent 下旧版本的 draft 运行时，只保留 keep_version_id（如有）。"""
+    async with _DRAFT_START_LOCK:
+        rows = (
+            await session.scalars(
+                select(RuntimeInstance)
+                .join(AgentVersion, AgentVersion.id == RuntimeInstance.agent_version_id)
+                .where(
+                    RuntimeInstance.kind == "draft",
+                    RuntimeInstance.status.in_(ACTIVE_RUNTIME_STATUSES),
+                    AgentVersion.agent_id == agent_id,
+                )
+                .order_by(
+                    func.coalesce(
+                        RuntimeInstance.last_used_at, RuntimeInstance.updated_at
+                    ).asc()
+                )
+            )
+        ).all()
+        targets = [
+            instance
+            for instance in rows
+            if keep_version_id is None or instance.agent_version_id != keep_version_id
+        ]
+        return await _stop_instances(session, list(targets))
+
+
+async def enforce_draft_runtime_quota(
+    session: AsyncSession,
+    version: AgentVersion,
+    exclude_version_id: uuid.UUID | None = None,
+) -> int:
+    """启动新 draft 运行前执行两级淘汰：
+
+    1. 同一 Agent 的旧版本 draft 运行时全部停掉；
+    2. 全局 active draft 运行时达到上限时，按 LRU（last_used_at 最旧）停掉，
+       给即将启动的新实例腾出名额。
+    """
+    settings = get_settings()
+    limit = max(1, int(settings.runtime_max_draft_instances))
+
+    rows = (
+        await session.execute(
+            select(RuntimeInstance, AgentVersion.agent_id)
+            .join(AgentVersion, AgentVersion.id == RuntimeInstance.agent_version_id)
+            .where(
+                RuntimeInstance.kind == "draft",
+                RuntimeInstance.status.in_(ACTIVE_RUNTIME_STATUSES),
+            )
+            .order_by(
+                func.coalesce(
+                    RuntimeInstance.last_used_at, RuntimeInstance.updated_at
+                ).asc(),
+                RuntimeInstance.updated_at.asc(),
+            )
+        )
+    ).all()
+
+    active = [
+        (instance, agent_id)
+        for instance, agent_id in rows
+        if exclude_version_id is None or instance.agent_version_id != exclude_version_id
+    ]
+    stopped = 0
+
+    # 1) 同 Agent 的旧版本 draft 全部淘汰
+    same_agent = [
+        instance for instance, agent_id in active if agent_id == version.agent_id
+    ]
+    if same_agent:
+        stopped += await _stop_instances(session, same_agent)
+        active = [
+            (instance, agent_id)
+            for instance, agent_id in active
+            if agent_id != version.agent_id
+        ]
+
+    # 2) 全局 LRU：要再加当前这一个，最多只能保留 limit - 1 个
+    remaining = [
+        instance
+        for instance, _agent_id in active
+        if instance.status in ACTIVE_RUNTIME_STATUSES
+    ]
+    while len(remaining) >= limit:
+        victim = remaining.pop(0)
+        stopped += await _stop_instances(session, [victim])
+
+    return stopped
+
+
+async def reap_idle_draft_runtimes(
+    idle_minutes: int | None = None,
+    session: AsyncSession | None = None,
+) -> int:
+    """停掉超过 idle 时间没有使用过的 draft 运行时，释放 Postgres 连接。"""
+    from app.db.session import SessionLocal
+
+    async def _reap(sess: AsyncSession) -> int:
+        settings = get_settings()
+        now = datetime.now(timezone.utc)
+        rows = (
+            await sess.execute(
+                select(RuntimeInstance, Agent.runtime_config)
+                .join(AgentVersion, AgentVersion.id == RuntimeInstance.agent_version_id)
+                .join(Agent, Agent.id == AgentVersion.agent_id)
+                .where(
+                    RuntimeInstance.kind == "draft",
+                    RuntimeInstance.status.in_(ACTIVE_RUNTIME_STATUSES),
+                )
+            )
+        ).all()
+        targets: list[RuntimeInstance] = []
+        for instance, agent_config in rows:
+            minutes = (
+                idle_minutes
+                if idle_minutes is not None
+                else int(
+                    (agent_config or {}).get("idle_minutes")
+                    or settings.runtime_idle_minutes
+                )
+            )
+            last_used = instance.last_used_at or instance.updated_at
+            if last_used is not None and last_used < now - timedelta(minutes=minutes):
+                targets.append(instance)
+        return await _stop_instances(sess, targets)
+
+    async with _DRAFT_START_LOCK:
+        if session is not None:
+            return await _reap(session)
+        async with SessionLocal() as own_session:
+            return await _reap(own_session)
+
+
 async def start_runtime(
     session: AsyncSession, version: AgentVersion, kind: str = "prod"
+) -> RuntimeInstance:
+    if kind != "draft":
+        return await _start_runtime(session, version, kind)
+    async with _DRAFT_START_LOCK:
+        return await _start_runtime(session, version, kind)
+
+
+async def _start_runtime(
+    session: AsyncSession, version: AgentVersion, kind: str
 ) -> RuntimeInstance:
     settings = get_settings()
     short = str(version.id).replace("-", "")[:8]
@@ -126,12 +297,17 @@ async def start_runtime(
         )
     )
     if instance is not None and instance.status == "ready" and await _container_running(container):
+        if kind == "draft":
+            await enforce_draft_runtime_quota(session, version, exclude_version_id=version.id)
         instance.last_used_at = datetime.now(timezone.utc)
         await session.commit()
         return instance
 
     if version.image_digest is None:
         raise RuntimeErrorApp("version has no built image")
+
+    if kind == "draft":
+        await enforce_draft_runtime_quota(session, version, exclude_version_id=version.id)
 
     db_name = await ensure_database(version.id, kind)
     _admin, base, container_host = _urls()
@@ -270,6 +446,8 @@ async def start_runtime(
     ready = await _wait_ready(base_url, settings.runtime_ready_timeout)
     if not ready:
         _code, logs = await _docker("logs", "--tail", "80", container, timeout=30)
+        # 启动失败的容器不保留，避免残留进程/连接继续占用资源
+        await _docker("rm", "-f", container, timeout=30)
         instance.status = "failed"
         instance.updated_at = datetime.now(timezone.utc)
         await session.commit()

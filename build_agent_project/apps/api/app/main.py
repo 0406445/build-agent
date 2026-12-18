@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
@@ -20,14 +21,58 @@ from app.api.routes.health import router as health_router
 from app.core.config import get_settings
 from app.core.errors import AppError, app_error_handler
 from app.core.logging import setup_logging
-from app.db.session import engine
+from app.db.session import SessionLocal, engine
+from app.services.image_gc import prune_agent_images
+from app.services.runtime_manager import reap_idle_draft_runtimes
+
+
+async def _runtime_reaper_loop() -> None:
+    logger = logging.getLogger("app.runtime")
+    interval = max(10, get_settings().runtime_reaper_interval_seconds)
+    while True:
+        try:
+            stopped = await reap_idle_draft_runtimes()
+            if stopped:
+                logger.info("reaped %s idle draft runtime(s)", stopped)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - 回收失败不应影响 API 主进程
+            logger.warning("draft runtime reaper failed", exc_info=True)
+        await asyncio.sleep(interval)
+
+
+async def _image_gc_loop() -> None:
+    logger = logging.getLogger("app.runtime")
+    interval = max(60, get_settings().image_gc_interval_seconds)
+    while True:
+        try:
+            # 先回收闲置运行时，避免已退出容器的陈旧 runtime 记录让旧镜像被误保留
+            await reap_idle_draft_runtimes()
+            async with SessionLocal() as session:
+                result = await prune_agent_images(session)
+            if result["removed"]:
+                logger.info("pruned %s old agent image(s)", result["removed"])
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - 回收失败不应影响 API 主进程
+            logger.warning("agent image gc failed", exc_info=True)
+        await asyncio.sleep(interval)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     setup_logging()
-    yield
-    await engine.dispose()
+    reaper = asyncio.create_task(_runtime_reaper_loop())
+    image_gc = asyncio.create_task(_image_gc_loop())
+    try:
+        yield
+    finally:
+        for task in (reaper, image_gc):
+            task.cancel()
+        for task in (reaper, image_gc):
+            with suppress(asyncio.CancelledError):
+                await task
+        await engine.dispose()
 
 
 def create_app() -> FastAPI:

@@ -463,6 +463,33 @@ async def run_build(build_id: uuid.UUID, version_id: uuid.UUID, agent_id: uuid.U
             build.duration_ms = int((time.monotonic() - started) * 1000)
             await session.commit()
 
+            # 新版本构建完成后停掉同一 Agent 旧版本的 draft 运行时，释放 Postgres 连接。
+            from app.services.runtime_manager import stop_other_draft_runtimes
+
+            stopped_runtimes = await stop_other_draft_runtimes(
+                session, agent_id, keep_version_id=version_id
+            )
+            image_removed = 0
+            try:
+                from app.services.image_gc import prune_agent_images
+
+                gc_result = await prune_agent_images(session)
+                image_removed = int(gc_result.get("removed") or 0)
+            except Exception as exc:  # noqa: BLE001 - 镜像回收失败不应让构建失败
+                log(f"\n[images] gc skipped: {type(exc).__name__}: {exc}\n")
+            if stopped_runtimes or image_removed:
+                build = await session.get(Build, build_id)
+                if build is not None:
+                    extra = ""
+                    if stopped_runtimes:
+                        extra += (
+                            f"\n[runtime] stopped {stopped_runtimes} old draft runtime(s)\n"
+                        )
+                    if image_removed:
+                        extra += f"\n[images] removed {image_removed} old image(s)\n"
+                    build.logs = (build.logs or "") + extra
+                    await session.commit()
+
     except BuildError as exc:
         log(f"\nBUILD FAILED: {exc.message}\n")
         await _fail_build(build_id, version_id, logs, exc.code, exc.message, started)

@@ -75,6 +75,14 @@ class Settings(BaseSettings):
     runtime_pids_limit: int = 256
     runtime_max_concurrency: int = 2
     runtime_idle_minutes: int = 30
+    # 同时存活的 draft 运行时上限（每个 Aegra 实例约占用 6 个 Postgres 连接）
+    runtime_max_draft_instances: int = 4
+    # 后台回收闲置 draft 运行时的检查间隔（秒）
+    runtime_reaper_interval_seconds: int = 60
+    # 每个 Agent 保留的最新 draft 镜像数量；release/thread/runtime 引用的镜像额外保留
+    image_keep_drafts: int = 3
+    # 后台回收旧镜像的检查间隔（秒）
+    image_gc_interval_seconds: int = 1800
 
     # 模型计价（每百万 token，用于估算 cost）
     model_input_price_per_mtok: float = 0.27
