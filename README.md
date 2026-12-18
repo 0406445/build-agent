@@ -17,6 +17,8 @@
 
 ## 界面预览
 
+> 截图更新于 2026-12-18，均为主机浏览器 1440×900 @2x（2880×1800）暗色主题实际运行画面。Agent Builder 的 Builder 页为改版后的「左侧 Chat + 右侧多面板（流程图 / 工具 / 版本）」布局。
+
 ### Agent Builder
 
 | Agents | Builder Chat |
@@ -62,6 +64,43 @@
 - **本地优先知识库**：`ragctl-local` 支持离线 `init / add / build / search / ask`，`push` 可将本地 bundle 推送到服务器。
 - **Agent 对外门面**：发布 RAG Agent、API Key、配额、引用回答、历史与流式输出。
 - **评测 / 观测**：RAGAS + Langfuse Trace、召回率 / MRR / nDCG 指标。
+
+## 完成度与缺口
+
+> 依据 `调研/生产级AI-Agent架构/readme.md` 的「生产级 Agent 平台」蓝图逐项核对代码后的结论，更新于 2026-12-18。区分两类：**范围选择**（单租户自用，刻意不做）与**待补缺口**（一期范围内尚未做到位）。
+
+### Agent Builder · 已完成
+
+- Agent 顶层实体 CRUD、草稿 / 发布 / 回滚状态机（version 不可变、active 唯一、回滚不重建）。
+- Docker 构建 + `get_graph(xray=True)` 图提取 + React Flow 只读展示（主图 / 子图下钻）。
+- Aegra 运行时按需编排容器，thread / run / SSE 流式、节点高亮、interrupt / resume。
+- Builder Chat 真实 OpenCode 会话（流式 / 工具卡 / Code-Diff / 多轮）、需求门禁、自测、用例验收。
+- Tools 列表 / 参数测试、图校验、Ollama Provider / 密钥 / 设置。
+- Run 列表 / 详情 / 取消 / 重试、Token 统计与按价目估算的成本。
+- 资源治理：Agent 级内存 / CPU / 并发 / 空闲回收、镜像 GC。
+- 调试多面板工作区：左侧 Chat + 右侧 Graph / Tools / Versions + 调试抽屉（SSE 帧时间线、自测回放）。
+- 离线套件 `agentctl-local`（init / check / pack / push）、CI workflow、E2E smoke、pytest。
+
+### Agent Builder · 未完成 / 部分完成
+
+**待补缺口（建议优先）**
+
+| 项 | 现状 |
+|---|---|
+| Trace 链路上报 | `GET /runs/:id/trace` 仅拼 Langfuse 深链；无 SDK / OTel 依赖、`OTEL_TARGETS` 为空，执行数据未上报 |
+| 工具沙箱 | 仅容器级 `--memory/--cpus/--pids-limit`；无非 root、只读 FS、`cap-drop`、网络白名单、密钥隔离 |
+| 真实 Agent 审批 | interrupt / resume 只在 `agent_hitl` 示例图，默认 `agent` 图无审批节点；无通知 / 审批界面 / 独立审计日志 |
+| 工具调用流水线 | 无参数 schema 校验 / 权限检查 / 策略管控 / PII 过滤 |
+| 幂等与恢复 | 无 `idempotency_key`；retry 仅重发最后一条 user 消息，无 checkpoint fork / 从中间步骤恢复 |
+| 故障处理 | 无退避重试策略、故障转移、DLQ、WAL / 事件溯源 |
+| 预算与终止 | 有 token 统计与成本估算，无步数 / token / 金额硬性终止 |
+| 上下文裁剪 | 无按 token 预算动态裁剪历史 / 工具输出 |
+| 需求引导 | 需求卡由用户手填，无 AI 自动生成 / 引导 |
+| 工程收尾 | CI 已写但未在 GitHub 远端执行；Aegra 纯容器环境未完整回归；成本按 env 价目估算不自动更新 |
+
+**范围选择（刻意不做，非缺陷）**：多租户 / RBAC / 限流（单租户自用）、移动端 / SDK、多 Agent Supervisor / Handoff（二期规划）、平台级知识库与高级 RAG（由 RAG Studio 承担）。
+
+> RAG Studio 的能力与状态见 [`build_rag_project/README.md`](build_rag_project/README.md)。
 
 ## 典型链路
 

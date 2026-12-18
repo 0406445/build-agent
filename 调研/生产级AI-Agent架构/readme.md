@@ -82,6 +82,29 @@
 2. **一切状态可持久化、可重放**——检查点 + 事件溯源 + 幂等键，是可靠性的地基。
 3. **人机协同是一等公民**——高风险动作必须能暂停、通知、审批，并留下审计轨迹。
 
+## 对照当前项目（`build_agent_project`）
+
+> 本仓库的 Agent Builder 是"用 Chat 写 LangGraph 代码 → Aegra 运行 → 只读流程图 → 草稿/发布/回滚"的单租户自用平台，与上述**通用生产级执行平台**蓝图并非同一范围。逐图核对结论（2026-12-18，依据实际代码）：
+
+| 蓝图能力 | 项目现状 | 判定 |
+|---|---|---|
+| 入口 / API 网关 / 鉴权 | Web + API，单一静态 token | 部分 |
+| 多租户 / RBAC / 限流 | 无（单租户自用） | 范围外 |
+| 工具沙箱（非 root / 只读 FS / cap-drop / 网络白名单） | 仅容器级内存 / CPU / pids 限制 | 未做 |
+| 人机审批闭环 | 仅 `agent_hitl` 示例图 interrupt/resume，默认图无审批节点 | 部分 |
+| 记忆分层 / 可观测性 | 有 Langfuse trace 深链，无四类记忆分层 | 部分 |
+| 上下文构建 ≤16k / 限额裁剪 | 无 | 未做 |
+| 工具 10 步校验流水线 | 无参数校验 / 权限 / PII 过滤 | 未做 |
+| 检查点 / 断点恢复 | Aegra 自带 checkpoint，retry 仅重发末条消息，无 fork | 部分 |
+| 幂等键 / 故障转移 / DLQ / WAL | 无 | 未做 |
+| 多 Agent / Supervisor | 二期已规划未实现 | 规划中 |
+
+**Trace 特别说明**：`GET /runs/:id/trace` 仅用 trace_id 拼 Langfuse 网页深链返回，项目无 Langfuse / OTel SDK 依赖、`OTEL_TARGETS` 为空——执行数据并未真正上报，属"只有壳子"。
+
+完整的项目完成度与缺口清单见仓库根 [`README.md` 的「完成度与缺口」章节](../../README.md#完成度与缺口)。
+
+---
+
 ## 备注
 
 - 这是一套**架构设计蓝图（checklist）**，并非某个具体开源框架的官方文档；出现的技术名（Temporal、gVisor、OpenTelemetry、Redis / PostgreSQL / 向量库）为推荐选型示例。

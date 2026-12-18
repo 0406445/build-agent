@@ -73,8 +73,10 @@ node scripts/platform_tasks.mjs remove <id>
 维护规则：
 
 - **改代码前必须先进入任务表（硬规则）**：任何修改代码 / `design.json` / 工作区 `AGENTS.md`
-  之前，必须先 `add` 一条 `todo` 或把已有任务 `update` 为 `doing`；
-  没有对应的 `doing` 任务不得动手。改完标 `done` 并写 `--detail` 结果；
+  之前，必须先在本轮通过 `scripts/platform_tasks.mjs` `add` 一条 `todo` 并 `update` 为 `doing`，
+  或把已有任务 `update` 为 `doing`；没有本轮新建/更新的 `doing` 任务不得动手。
+  **禁止依赖上一轮遗留的 `doing` 当作本轮任务**——每轮只要修改了代码/设计/工作区 AGENTS.md，
+  任务表必须在本轮发生实际新增或更新，改完标 `done` 并写 `--detail` 结果；
 - **分类维护**：
   - `doing`：当前正在做的，最多 1-3 条；
   - `todo`：接下来要做的，**最多 10 条**；满了不能再加，必须先完成、`remove` 或 `archive`

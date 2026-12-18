@@ -4,11 +4,16 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from 'react'
 import {
   AlertTriangle,
   Bot,
+  Check,
+  ChevronDown,
   ChevronRight,
+  ClipboardList,
+  Copy,
   GitBranch,
   History,
   MessageSquare,
@@ -31,6 +36,7 @@ import {
   deleteBuilderSessions,
   getSessionDetail,
   listSessions,
+  reattachBuilderStream,
   revertMessageCode,
   streamBuilderMessage,
   type BuilderDoneData,
@@ -45,9 +51,18 @@ import {
 import { uploadAttachments, type PendingAttachment } from '@/api/attachments'
 import { getErrorMessage } from '@/api/client'
 import { AttachmentPicker } from '@/components/chat/AttachmentPicker'
+import { FileDropOverlay } from '@/components/chat/FileDropOverlay'
 import { MarkdownContent } from '@/components/chat/MarkdownContent'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
+import { Textarea } from '@/components/ui/textarea'
+import { useFileDrop } from '@/hooks/useFileDrop'
+import { mergePendingAttachments } from '@/lib/attachments'
 import { formatDateTime, formatMessageTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -101,8 +116,60 @@ export function ChatPanel({
   const [uploading, setUploading] = useState(false)
   const [revertingId, setRevertingId] = useState<string | null>(null)
   const [branchingId, setBranchingId] = useState<string | null>(null)
+  const [sessionsOpen, setSessionsOpen] = useState(false)
 
   const listRef = useRef<HTMLDivElement | null>(null)
+  const sessionMenuRef = useRef<HTMLDivElement | null>(null)
+
+  const dragDisabled = !session || sending || uploading
+  const { dragActive, dropping, dropProps } = useFileDrop({
+    disabled: dragDisabled,
+    onFiles: (items, info) => {
+      if (!store) return
+      if (items.length === 0 && info.skippedLarge.length === 0) {
+        store.set({ notice: '没有可添加的文件' })
+        return
+      }
+      if (items.length > 0) {
+        setPendingAttachments((prev) => mergePendingAttachments(prev, items))
+      }
+      const hints: string[] = []
+      if (info.skippedLarge.length > 0) {
+        const preview = info.skippedLarge.slice(0, 3).join('、')
+        const more =
+          info.skippedLarge.length > 3
+            ? ` 等 ${info.skippedLarge.length} 个`
+            : ''
+        hints.push(`已跳过超过 10MB 的文件：${preview}${more}`)
+      }
+      if (info.truncated) {
+        hints.push('附件超出限制（最多 300 个文件 / 50MB），超出部分已忽略')
+      }
+      store.set({ notice: hints.length > 0 ? hints.join('；') : null })
+    },
+  })
+  const inputDisabled = dragDisabled || dropping
+
+  useEffect(() => {
+    if (!sessionsOpen) return
+    function handlePointerDown(event: MouseEvent) {
+      if (
+        sessionMenuRef.current &&
+        !sessionMenuRef.current.contains(event.target as Node)
+      ) {
+        setSessionsOpen(false)
+      }
+    }
+    function handleKey(event: globalThis.KeyboardEvent) {
+      if (event.key === 'Escape') setSessionsOpen(false)
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('keydown', handleKey)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('keydown', handleKey)
+    }
+  }, [sessionsOpen])
 
   useEffect(() => {
     if (!agentId || !store) return
@@ -133,18 +200,24 @@ export function ChatPanel({
           store.set({ session: detail.session, loading: false, loaded: true })
           return
         }
+        const mapped = mapHistory(detail.messages)
+        const streamingMessage = mapped.find(
+          (message) => message.role === 'assistant' && message.streaming,
+        )
         store.set({
           session: detail.session,
-          messages: mapHistory(detail.messages),
+          messages: mapped,
           loading: false,
           loaded: true,
           error: null,
+          assistantId: streamingMessage?.id ?? null,
         })
         setSessions((prev) =>
           prev.map((item) =>
             item.id === detail.session.id ? detail.session : item,
           ),
         )
+        if (streamingMessage) void followActiveStream(detail.session.id)
       } catch (err: unknown) {
         store.set({ error: builderErrorMessage(err), loading: false })
       } finally {
@@ -215,6 +288,35 @@ export function ChatPanel({
             return prev
           })
         }
+        return true
+      }
+      case 'snapshot': {
+        const data = isRecord(event.data) ? event.data : null
+        if (!data) return true
+        const messageId =
+          typeof data.message_id === 'string' ? data.message_id : null
+        if (!messageId) return true
+        store.set({ assistantId: messageId })
+        ensureAssistant(messageId)
+        const tools = Array.isArray(data.tools)
+          ? data.tools
+              .map(parseToolData)
+              .filter((tool): tool is BuilderToolData => tool !== null)
+          : []
+        const usage = parseUsageData({
+          cost: data.cost,
+          tokens: data.tokens,
+        })
+        store.updateMessages((prev) =>
+          updateMessage(prev, messageId, (message) => ({
+            ...message,
+            content:
+              typeof data.content === 'string' ? data.content : message.content,
+            tools: tools.length > 0 ? tools : message.tools,
+            usage: usage && (usage.cost || usage.tokens) ? usage : message.usage,
+            streaming: true,
+          })),
+        )
         return true
       }
       case 'text': {
@@ -319,20 +421,81 @@ export function ChatPanel({
     }
   }
 
-  async function cancelActiveStream() {
+  async function cancelActiveStream(options?: { cancelServer?: boolean }) {
     if (!store) return
     const snapshot = store.getSnapshot()
     if (!snapshot.sending) return
     markAssistantDone()
     snapshot.stream?.cancel()
-    if (snapshot.session) {
+    // 续接中的后台轮次只是断开观察，不主动终止服务端运行；显式停止/删除会话才取消
+    const cancelServer = options?.cancelServer ?? !snapshot.following
+    if (snapshot.session && cancelServer) {
       try {
         await cancelBuilder(snapshot.session.id)
       } catch {
         // 停止失败不影响切换会话
       }
     }
-    store.set({ stream: null, sending: false, stopping: false, assistantId: null })
+    store.set({
+      stream: null,
+      sending: false,
+      stopping: false,
+      assistantId: null,
+      following: false,
+    })
+  }
+
+  async function followActiveStream(sessionId: string) {
+    if (!store) return
+    if (store.getSnapshot().session?.id !== sessionId) return
+    const stream = reattachBuilderStream(sessionId)
+    store.set({
+      stream,
+      sending: true,
+      following: true,
+      stopping: false,
+      streamError: null,
+    })
+    try {
+      for await (const event of stream.events) {
+        if (store.getSnapshot().session?.id !== sessionId) {
+          stream.cancel()
+          break
+        }
+        if (!handleEvent(event)) {
+          stream.cancel()
+          break
+        }
+      }
+    } catch (err: unknown) {
+      if (!isAbortError(err) && store.getSnapshot().session?.id === sessionId) {
+        if (err instanceof BuilderRequestError && err.status === 404) {
+          // 轮次在获取历史和续接之间刚好结束：重新拉一次最终历史
+          try {
+            const detail = await getSessionDetail(sessionId)
+            if (store.getSnapshot().session?.id === sessionId) {
+              store.set({
+                session: detail.session,
+                messages: mapHistory(detail.messages),
+              })
+            }
+          } catch {
+            // 忽略刷新失败
+          }
+        } else {
+          store.set({ streamError: builderErrorMessage(err) })
+        }
+      }
+    } finally {
+      const snapshot = store.getSnapshot()
+      if (snapshot.stream === stream) {
+        store.set({ stream: null, following: false })
+      }
+      if (snapshot.session?.id === sessionId) {
+        store.set({ sending: false, stopping: false })
+        markAssistantDone()
+      }
+    }
   }
 
   async function openSession(target: BuilderSessionInfo) {
@@ -357,22 +520,29 @@ export function ChatPanel({
       assistantId: null,
       lastDiff: null,
       lastSelfTest: null,
+      following: false,
     })
     try {
       const detail = await getSessionDetail(target.id)
       if (store.getSnapshot().session?.id !== target.id) return
+      const mapped = mapHistory(detail.messages)
+      const streamingMessage = mapped.find(
+        (message) => message.role === 'assistant' && message.streaming,
+      )
       store.set({
         session: detail.session,
-        messages: mapHistory(detail.messages),
+        messages: mapped,
         loading: false,
         loaded: true,
         error: null,
+        assistantId: streamingMessage?.id ?? null,
       })
       setSessions((prev) =>
         prev.map((item) =>
           item.id === detail.session.id ? detail.session : item,
         ),
       )
+      if (streamingMessage) void followActiveStream(detail.session.id)
     } catch (err: unknown) {
       if (store.getSnapshot().session?.id !== target.id) return
       store.set({
@@ -410,6 +580,7 @@ export function ChatPanel({
         assistantId: null,
         lastDiff: null,
         lastSelfTest: null,
+        following: false,
       })
     } catch (err: unknown) {
       store.set({ streamError: builderErrorMessage(err) })
@@ -425,11 +596,12 @@ export function ChatPanel({
         ? sessionTitle(session)
         : `选中的 ${sessionIds.length} 个会话`
     if (!window.confirm(`确定删除${title}吗？此操作不可恢复。`)) return
+    setSessionsOpen(false)
     setDeletingSession(true)
     try {
       const snapshot = store.getSnapshot()
       if (snapshot.sending && snapshot.session && sessionIds.includes(snapshot.session.id)) {
-        await cancelActiveStream()
+        await cancelActiveStream({ cancelServer: true })
       }
       const response = await deleteBuilderSessions(sessionIds)
       const deleted = new Set(response.deleted)
@@ -499,7 +671,7 @@ export function ChatPanel({
 
     setDraft('')
     setPendingAttachments([])
-    store.set({ sending: true, assistantId: null })
+    store.set({ sending: true, assistantId: null, following: false })
     store.updateMessages((prev) => [
       ...prev,
       {
@@ -562,7 +734,7 @@ export function ChatPanel({
       store.set({ streamError: builderErrorMessage(err) })
     } finally {
       store.getSnapshot().stream?.cancel()
-      store.set({ stream: null, sending: false, stopping: false })
+      store.set({ stream: null, sending: false, stopping: false, following: false })
       markAssistantDone()
     }
   }
@@ -638,7 +810,10 @@ export function ChatPanel({
   const hasStreamingMessage = messages.some((message) => message.streaming)
 
   return (
-    <section className="flex min-h-[520px] flex-col overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/30 xl:min-h-0">
+    <section
+      className="relative flex min-h-[520px] flex-col overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/30 xl:min-h-0"
+      {...dropProps}
+    >
       <div className="flex items-center justify-between border-b border-neutral-800 px-4 py-3">
         <div className="flex items-center gap-2">
           <MessageSquare className="size-4 text-neutral-400" />
@@ -673,31 +848,109 @@ export function ChatPanel({
 
       <div className="flex shrink-0 items-center gap-2 border-b border-neutral-800 bg-neutral-950/30 px-3 py-2">
         <History className="size-3.5 shrink-0 text-neutral-500" />
-        <select
-          value={session?.id ?? ''}
-          onChange={(event) => {
-            const next = sessions.find(
-              (item) => item.id === event.target.value,
-            )
-            if (next) void openSession(next)
-          }}
-          disabled={sessionsLoading || sessions.length === 0 || sending || creatingSession}
-          aria-label="选择 Builder 会话"
-          title={session ? sessionTitle(session) : '选择会话'}
-          className="min-w-0 flex-1 rounded-md border border-neutral-800 bg-neutral-900 px-2 py-1.5 text-xs text-neutral-200 outline-none focus:border-neutral-700 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {sessions.length === 0 ? (
-            <option value="">
-              {sessionsLoading ? '正在加载会话…' : '暂无会话'}
-            </option>
-          ) : (
-            sessions.map((item) => (
-              <option key={item.id} value={item.id}>
-                {sessionTitle(item)} · {formatDateTime(item.created_at)}
-              </option>
-            ))
-          )}
-        </select>
+        <div ref={sessionMenuRef} className="relative min-w-0 flex-1">
+          <Button
+            variant="outline"
+            onClick={() => setSessionsOpen((value) => !value)}
+            disabled={
+              sessionsLoading ||
+              sessions.length === 0 ||
+              sending ||
+              creatingSession
+            }
+            aria-label="选择 Builder 会话"
+            aria-haspopup="listbox"
+            aria-expanded={sessionsOpen}
+            title={session ? sessionTitle(session) : '选择会话'}
+            className={cn(
+              'h-8 w-full min-w-0 justify-between gap-2 border-neutral-800 bg-neutral-900 px-2.5 text-left text-xs font-normal text-neutral-200 hover:border-neutral-700 hover:bg-neutral-900 focus-visible:ring-offset-0 disabled:cursor-not-allowed disabled:opacity-60',
+              sessionsOpen && 'border-neutral-600',
+            )}
+          >
+            <span className="min-w-0 flex-1 truncate">
+              {session
+                ? sessionTitle(session)
+                : sessions.length === 0
+                  ? sessionsLoading
+                    ? '正在加载会话…'
+                    : '暂无会话'
+                  : '选择会话'}
+            </span>
+            <ChevronDown
+              className={cn(
+                'size-3.5 shrink-0 text-neutral-500 transition-transform',
+                sessionsOpen && 'rotate-180',
+              )}
+            />
+          </Button>
+
+          {sessionsOpen ? (
+            <div
+              role="listbox"
+              aria-label="会话列表"
+              className="absolute left-0 right-0 top-full z-30 mt-1 max-h-80 overflow-y-auto rounded-lg border border-neutral-800 bg-neutral-950 p-1 shadow-xl shadow-black/30"
+            >
+              {sessions.map((item) => {
+                const selected = item.id === session?.id
+                return (
+                  <div
+                    key={item.id}
+                    role="option"
+                    aria-selected={selected}
+                    className={cn(
+                      'group flex items-center gap-1 rounded-md transition-colors',
+                      selected
+                        ? 'bg-neutral-900 text-neutral-100'
+                        : 'text-neutral-300 hover:bg-neutral-900/70',
+                    )}
+                  >
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        setSessionsOpen(false)
+                        void openSession(item)
+                      }}
+                      className="h-auto min-w-0 flex-1 justify-start gap-2 whitespace-normal rounded-md px-2 py-1.5 text-left font-normal hover:bg-transparent"
+                    >
+                      <Check
+                        className={cn(
+                          'size-3.5 shrink-0 text-emerald-400',
+                          !selected && 'opacity-0',
+                        )}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs">
+                          {sessionTitle(item)}
+                        </span>
+                        <span className="mt-0.5 block text-[10px] text-neutral-500">
+                          {formatDateTime(item.created_at)}
+                        </span>
+                      </span>
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        void handleDeleteSession([item.id])
+                      }}
+                      disabled={deletingSession || sending}
+                      aria-label="删除对话"
+                      title="删除对话"
+                      className="mr-1 size-7 shrink-0 text-neutral-500 hover:bg-red-950/40 hover:text-red-300 focus-visible:bg-red-950/40 focus-visible:text-red-300 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      {deletingSession && selected ? (
+                        <RotateCw className="size-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="size-3.5" />
+                      )}
+                    </Button>
+                  </div>
+                )
+              })}
+            </div>
+          ) : null}
+        </div>
         <Button
           variant="outline"
           size="sm"
@@ -712,23 +965,6 @@ export function ChatPanel({
           )}
           新会话
         </Button>
-        {session ? (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void handleDeleteSession([session.id])}
-            disabled={deletingSession || sending}
-            aria-label="删除当前会话"
-            title="删除当前会话"
-            className="px-2 text-red-300 hover:border-red-900/70 hover:text-red-200"
-          >
-            {deletingSession ? (
-              <RotateCw className="size-3.5 animate-spin" />
-            ) : (
-              <Trash2 className="size-3.5" />
-            )}
-          </Button>
-        ) : null}
       </div>
 
       {session?.progress ? (
@@ -738,7 +974,7 @@ export function ChatPanel({
             阶段：{session.progress.phase ?? 'unknown'}
           </span>
           <span className="truncate" title={session.progress.last_handoff}>
-            上次交接：{session.progress.last_handoff || '—'}
+            上次总结：{session.progress.last_handoff || '—'}
           </span>
           <span className="truncate" title={session.progress.next}>
             下一步：{session.progress.next || '—'}
@@ -829,20 +1065,20 @@ export function ChatPanel({
 
       <form className="border-t border-neutral-800 p-3" onSubmit={handleSubmit}>
         <div className="rounded-lg border border-neutral-800 bg-neutral-950/70 p-2 focus-within:border-neutral-700">
-          <textarea
+          <Textarea
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={handleKeyDown}
             rows={3}
-            disabled={!session || sending || uploading}
-            placeholder="描述需求，或要求 Builder 修改代码…"
-            className="w-full resize-none bg-transparent px-1 py-1 text-sm text-neutral-100 outline-none placeholder:text-neutral-600 disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={inputDisabled}
+            placeholder="描述需求，或要求 Builder 修改代码…（可拖入文件 / 文件夹）"
+            className="min-h-0 resize-none border-0 bg-transparent px-1 py-1 text-sm text-neutral-100 shadow-none placeholder:text-neutral-600 focus-visible:border-transparent focus-visible:ring-0 disabled:cursor-not-allowed disabled:opacity-50"
             aria-label="Builder 消息"
           />
           <AttachmentPicker
             pending={pendingAttachments}
             onChange={setPendingAttachments}
-            disabled={!session || sending || uploading}
+            disabled={inputDisabled}
             className="mt-1 border-t border-neutral-800/60 pt-1.5"
           />
           <div className="mt-1 flex items-center justify-between gap-2">
@@ -867,7 +1103,12 @@ export function ChatPanel({
               <Button
                 type="submit"
                 size="sm"
-                disabled={(!draft.trim() && pendingAttachments.length === 0) || !session || uploading}
+                disabled={
+                  (!draft.trim() && pendingAttachments.length === 0) ||
+                  !session ||
+                  uploading ||
+                  dropping
+                }
               >
                 <Send className="size-3.5" />
                 {uploading ? '上传中…' : '发送'}
@@ -876,6 +1117,7 @@ export function ChatPanel({
           </div>
         </div>
       </form>
+      <FileDropOverlay active={dragActive || dropping} busy={dropping} />
     </section>
   )
 }
@@ -910,6 +1152,18 @@ function MessageItem({
   }
 
   const isUser = message.role === 'user'
+  const [copied, setCopied] = useState(false)
+
+  async function handleCopy() {
+    if (!message.content) return
+    const ok = await copyText(message.content)
+    if (!ok) return
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1500)
+  }
+
+  const showActions = !message.streaming && !message.id.startsWith('local-')
+  const canRevert = !isUser && Boolean(message.codeChanged) && Boolean(onRevertCode)
 
   return (
     <div className={cn('flex gap-2.5', isUser && 'flex-row-reverse')}>
@@ -929,138 +1183,271 @@ function MessageItem({
       </div>
       <div
         className={cn(
-          'max-w-[88%] min-w-0 rounded-lg px-3 py-2 text-xs leading-5',
-          isUser
-            ? 'bg-neutral-100 text-neutral-950'
-            : 'border border-neutral-800 bg-neutral-900 text-neutral-300',
+          'flex max-w-[88%] min-w-0 flex-col',
+          isUser ? 'items-end' : 'items-start',
         )}
       >
         <div
           className={cn(
-            'mb-0.5 flex items-center gap-2 text-[10px] font-medium',
-            isUser ? 'justify-end text-neutral-600' : 'text-neutral-500',
+            'min-w-0 max-w-full rounded-lg px-3 py-2 text-xs leading-5',
+            isUser
+              ? 'bg-neutral-100 text-neutral-950'
+              : 'text-neutral-300',
           )}
         >
-          <span>{isUser ? '你' : 'Builder'}</span>
-          <MessageTime
-            value={message.createdAt}
-            streaming={Boolean(message.streaming) && !isUser}
-            isUser={isUser}
-          />
-        </div>
-
-        {message.attachments && message.attachments.length > 0 ? (
-          <div className={cn('mb-1 flex flex-wrap gap-1', isUser && 'justify-end')}>
-            {message.attachments.map((name) => (
-              <span
-                key={name}
-                className={cn(
-                  'inline-flex max-w-[240px] items-center gap-1 rounded border px-1.5 py-0.5 text-[10px]',
-                  isUser
-                    ? 'border-neutral-300 bg-neutral-200 text-neutral-700'
-                    : 'border-neutral-800 bg-neutral-950 text-neutral-400',
-                )}
-              >
-                <Paperclip className="size-2.5 shrink-0" />
-                <span className="truncate">{name}</span>
-              </span>
-            ))}
-          </div>
-        ) : null}
-
-        {message.content ? (
-          isUser ? (
-            <p className="whitespace-pre-wrap break-words">{message.content}</p>
-          ) : (
-            <MarkdownContent content={message.content} />
-          )
-        ) : message.streaming ? (
-          <p className="flex items-center gap-1.5 text-neutral-500">
-            <span className="inline-block h-3.5 w-1.5 animate-pulse bg-neutral-400" />
-            正在生成…
-          </p>
-        ) : (
-          <p className="text-neutral-600">（无文本输出）</p>
-        )}
-
-        {message.tools && message.tools.length > 0 ? (
-          <ToolGroup
-            messageId={message.id}
-            tools={message.tools}
-            streaming={message.streaming}
-          />
-        ) : null}
-
-        {message.usage ? (
-          <p
-            className="mt-1.5 border-t border-neutral-800 pt-1.5 font-mono text-[10px] text-neutral-600"
-            title="成本来自 OpenCode step_finish 事件的估算值；tokens 为各模型步骤输出 tokens 合计（不含输入与缓存 tokens）。"
-          >
-            {formatCost(message.usage.cost)} · 输出 {message.usage.tokens ?? '—'} tokens
-          </p>
-        ) : null}
-
-        {message.error ? (
-          <p className="mt-1.5 break-words text-[10px] text-red-400">
-            {message.error}
-          </p>
-        ) : null}
-
-        {message.streaming && message.content ? (
-          <span className="ml-1 inline-block h-3 w-1.5 animate-pulse bg-neutral-400 align-middle" />
-        ) : null}
-
-        {!message.streaming &&
-        !disabled &&
-        !message.id.startsWith('local-') &&
-        (onBranch || (!isUser && message.codeChanged && onRevertCode)) ? (
           <div
             className={cn(
-              'mt-1.5 flex flex-wrap items-center gap-1 border-t pt-1.5',
-              isUser ? 'justify-end border-neutral-300' : 'border-neutral-800',
+              'mb-0.5 flex items-center gap-2 text-[10px] font-medium',
+              isUser ? 'justify-end text-neutral-600' : 'text-neutral-500',
             )}
           >
-            {!isUser && message.codeChanged && onRevertCode ? (
-              <button
-                type="button"
-                onClick={onRevertCode}
-                disabled={reverting}
+            <span>{isUser ? '你' : 'Builder'}</span>
+            <MessageTime
+              value={message.createdAt}
+              streaming={Boolean(message.streaming) && !isUser}
+              isUser={isUser}
+            />
+          </div>
+
+          {message.attachments && message.attachments.length > 0 ? (
+            <div className={cn('mb-1 flex flex-wrap gap-1', isUser && 'justify-end')}>
+              {message.attachments.map((name) => (
+                <span
+                  key={name}
+                  className={cn(
+                    'inline-flex max-w-[240px] items-center gap-1 rounded border px-1.5 py-0.5 text-[10px]',
+                    isUser
+                      ? 'border-neutral-300 bg-neutral-200 text-neutral-700'
+                      : 'border-neutral-800 bg-neutral-950 text-neutral-400',
+                  )}
+                >
+                  <Paperclip className="size-2.5 shrink-0" />
+                  <span className="truncate">{name}</span>
+                </span>
+              ))}
+            </div>
+          ) : null}
+
+          {!isUser && message.tools && message.tools.length > 0 ? (
+            <ToolGroup
+              messageId={message.id}
+              tools={message.tools}
+              streaming={message.streaming}
+            />
+          ) : null}
+
+          {message.content ? (
+            isUser ? (
+              <p className="whitespace-pre-wrap break-words">{message.content}</p>
+            ) : (
+              <AssistantContent message={message} />
+            )
+          ) : message.streaming ? (
+            <p className="flex items-center gap-1.5 text-neutral-500">
+              <span className="inline-block h-3.5 w-1.5 animate-pulse bg-neutral-400" />
+              正在生成…
+            </p>
+          ) : (
+            <p className="text-neutral-600">（无文本输出）</p>
+          )}
+
+          {message.usage && (message.usage.cost || message.usage.tokens) ? (
+            <p
+              className="mt-1.5 border-t border-neutral-800 pt-1.5 font-mono text-[10px] text-neutral-600"
+              title="成本来自 OpenCode step_finish 事件的估算值；tokens 为各模型步骤输出 tokens 合计（不含输入与缓存 tokens）。"
+            >
+              {formatCost(message.usage.cost)} · 输出 {message.usage.tokens ?? '—'} tokens
+            </p>
+          ) : null}
+
+          {message.error ? (
+            <p className="mt-1.5 break-words text-[10px] text-red-400">
+              {message.error}
+            </p>
+          ) : null}
+
+          {message.streaming && message.content ? (
+            <span className="ml-1 inline-block h-3 w-1.5 animate-pulse bg-neutral-400 align-middle" />
+          ) : null}
+        </div>
+
+        {showActions && message.content ? (
+          <div
+            className={cn(
+              'mt-1 flex items-center gap-0.5',
+              isUser ? 'justify-end' : 'justify-start',
+            )}
+          >
+            <ActionIconButton
+              title={copied ? '已复制' : '复制消息'}
+              onClick={() => void handleCopy()}
+            >
+              {copied ? (
+                <Check className="size-3.5" />
+              ) : (
+                <Copy className="size-3.5" />
+              )}
+            </ActionIconButton>
+            {canRevert ? (
+              <ActionIconButton
                 title="撤回这条消息产生的代码改动"
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-300 disabled:opacity-50"
+                onClick={onRevertCode}
+                disabled={Boolean(disabled || reverting)}
               >
                 {reverting ? (
-                  <RotateCw className="size-3 animate-spin" />
+                  <RotateCw className="size-3.5 animate-spin" />
                 ) : (
-                  <Undo2 className="size-3" />
+                  <Undo2 className="size-3.5" />
                 )}
-                {reverting ? '撤回中…' : '撤回代码'}
-              </button>
+              </ActionIconButton>
             ) : null}
             {onBranch ? (
-              <button
-                type="button"
+              <ActionIconButton
+                title="从这条消息创建新对话"
                 onClick={onBranch}
-                disabled={branching}
-                title="从这条消息创建新的对话"
-                className={cn(
-                  'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] transition-colors disabled:opacity-50',
-                  isUser
-                    ? 'text-neutral-600 hover:bg-neutral-200 hover:text-neutral-800'
-                    : 'text-neutral-500 hover:bg-neutral-800 hover:text-neutral-300',
-                )}
+                disabled={Boolean(disabled || branching)}
               >
                 {branching ? (
-                  <RotateCw className="size-3 animate-spin" />
+                  <RotateCw className="size-3.5 animate-spin" />
                 ) : (
-                  <GitBranch className="size-3" />
+                  <GitBranch className="size-3.5" />
                 )}
-                {branching ? '创建中…' : '从此新开'}
-              </button>
+              </ActionIconButton>
             ) : null}
           </div>
         ) : null}
       </div>
     </div>
+  )
+}
+
+function AssistantContent({ message }: { message: ChatMessage }) {
+  const { body, summary } = splitMessageSummary(message.content)
+  const editedFiles = message.codeChanged
+    ? summarizeTools(message.tools ?? []).files
+    : []
+  return (
+    <>
+      {body ? <MarkdownContent content={body} /> : null}
+      {summary ? (
+        <TurnSummary raw={summary} />
+      ) : message.codeChanged ? (
+        <TurnSummary files={editedFiles} />
+      ) : null}
+    </>
+  )
+}
+
+interface SummaryEntry {
+  label: string
+  value: string
+}
+
+/** 把回复末尾的「本轮总结 / 交付摘要 / 施工日志」段落从正文里拆出来 */
+function splitMessageSummary(content: string): {
+  body: string
+  summary: string | null
+} {
+  const pattern = /(?:^|\n)##\s*(?:本轮总结|交付摘要|施工日志)\s*(?:\n|$)/g
+  let lastIndex = -1
+  let lastEnd = -1
+  for (const match of content.matchAll(pattern)) {
+    lastIndex = match.index ?? -1
+    lastEnd = lastIndex + match[0].length
+  }
+  if (lastIndex < 0) return { body: content, summary: null }
+  return {
+    body: content.slice(0, lastIndex).trimEnd(),
+    summary: content.slice(lastEnd).trim(),
+  }
+}
+
+function parseSummaryEntries(raw: string): SummaryEntry[] {
+  const entries: SummaryEntry[] = []
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    const match = trimmed.match(
+      /^(?:[-*]\s*)?([^：:\s][^：:]{0,11})[：:]\s*(.*)$/,
+    )
+    if (match) {
+      const label = match[1].trim().replace(/^\*+|\*+$/g, '')
+      entries.push({ label, value: match[2].trim() })
+    } else if (entries.length > 0) {
+      const previous = entries[entries.length - 1]
+      previous.value = previous.value ? `${previous.value}\n${trimmed}` : trimmed
+    } else {
+      entries.push({ label: '', value: trimmed })
+    }
+  }
+  return entries
+}
+
+function TurnSummary({ raw, files }: { raw?: string; files?: string[] }) {
+  const entries = raw ? parseSummaryEntries(raw) : []
+  if (entries.length === 0) {
+    const fallbackFiles = files ?? []
+    entries.push({
+      label: '改了什么',
+      value:
+        fallbackFiles.length > 0
+          ? `修改了 ${fallbackFiles.length} 个文件（Builder 未输出本轮总结）`
+          : '已修改代码（Builder 未输出本轮总结）',
+    })
+    if (fallbackFiles.length > 0) {
+      entries.push({ label: '改动文件', value: fallbackFiles.join('，') })
+    }
+  }
+  return (
+    <div className="mt-2 max-w-full rounded-lg border border-neutral-800 bg-neutral-950/60 px-3 py-2">
+      <p className="flex items-center gap-1.5 text-[10px] font-medium text-neutral-500">
+        <ClipboardList className="size-3 text-emerald-400/80" />
+        本轮总结
+      </p>
+      <div className="mt-1.5 space-y-1">
+        {entries.map((entry, index) => (
+          <div
+            key={`${entry.label}-${index}`}
+            className="flex gap-2 text-[11px] leading-5"
+          >
+            {entry.label ? (
+              <span className="w-16 shrink-0 text-neutral-500">
+                {entry.label}
+              </span>
+            ) : null}
+            <span className="min-w-0 whitespace-pre-wrap break-words text-neutral-300">
+              {entry.value || '—'}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function ActionIconButton({
+  title,
+  onClick,
+  disabled,
+  children,
+}: {
+  title: string
+  onClick?: () => void
+  disabled?: boolean
+  children: ReactNode
+}) {
+  return (
+    <Button
+      variant="ghost"
+      size="icon-xs"
+      onClick={onClick}
+      disabled={disabled}
+      title={title}
+      aria-label={title}
+      className="size-6 rounded text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200 disabled:opacity-40"
+    >
+      {children}
+    </Button>
   )
 }
 
@@ -1080,13 +1467,24 @@ function ToolGroup({
   const failed = tools.filter(
     (tool) => tool.status === 'failed' || tool.status === 'error',
   ).length
+  const summary = summarizeTools(tools)
+  const parts: string[] = []
+  if (summary.files.length > 0) {
+    parts.push(`已编辑 ${summary.files.length} 个文件`)
+  }
+  if (summary.commands > 0) {
+    parts.push(`已运行 ${summary.commands} 条命令`)
+  }
+  if (parts.length === 0) {
+    parts.push(`调用 ${tools.length} 次工具`)
+  }
+  const summaryText = parts.join(' · ')
 
   return (
-    <details className="group mt-1.5 rounded-md border border-neutral-800 bg-neutral-950/50">
-      <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-2.5 py-1.5 text-[11px] text-neutral-400">
-        <ChevronRight className="size-3 transition-transform group-open:rotate-90" />
-        <Wrench className="size-3.5 text-amber-400/80" />
-        <span>工具调用 {tools.length} 次</span>
+    <Collapsible className="mb-2 rounded-md border border-neutral-800/80 bg-neutral-950/40">
+      <CollapsibleTrigger className="flex w-full cursor-pointer flex-wrap items-center gap-1.5 px-2 py-1.5 text-left text-[11px] text-neutral-400 transition-colors hover:text-neutral-200">
+        <ChevronRight className="size-3 shrink-0 transition-transform data-[state=open]:rotate-90" />
+        <span>{summaryText}</span>
         {running > 0 ? (
           <span className="text-amber-400">进行中 {running}</span>
         ) : null}
@@ -1094,20 +1492,87 @@ function ToolGroup({
         {streaming ? (
           <span className="text-neutral-600">展开查看实时步骤</span>
         ) : null}
-      </summary>
-      <div className="space-y-1.5 border-t border-neutral-800 p-2">
+      </CollapsibleTrigger>
+      <CollapsibleContent className="space-y-1.5 border-t border-neutral-800 p-2">
+        {summary.files.length > 0 ? (
+          <p className="text-[10px] leading-4 text-neutral-600">
+            编辑文件：{summary.files.join('，')}
+          </p>
+        ) : null}
         {tools.map((tool, index) => (
           <ToolCard key={`${messageId}-tool-${index}`} tool={tool} />
         ))}
-      </div>
-    </details>
+      </CollapsibleContent>
+    </Collapsible>
   )
+}
+
+const EDIT_TOOL_NAMES = new Set(['edit', 'write', 'patch', 'apply_patch', 'multiedit'])
+const SHELL_TOOL_NAMES = new Set(['shell', 'bash'])
+
+function normalizeToolPath(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.trim()) return ''
+  let path = raw.trim().replace(/\\/g, '/')
+  for (const marker of ['/agent-builder-author/', '/agent-code/']) {
+    const index = path.indexOf(marker)
+    if (index >= 0) {
+      const rest = path.slice(index + marker.length)
+      const slash = rest.indexOf('/')
+      if (slash >= 0) path = rest.slice(slash + 1)
+      break
+    }
+  }
+  return path
+}
+
+function summarizeTools(tools: BuilderToolEvent[]): {
+  files: string[]
+  commands: number
+} {
+  const files = new Set<string>()
+  let commands = 0
+  for (const tool of tools) {
+    const name = (tool.name || '').toLowerCase()
+    if (EDIT_TOOL_NAMES.has(name)) {
+      const input = isRecord(tool.input) ? tool.input : null
+      const rawPath = input?.path ?? input?.filePath ?? input?.file_path ?? ''
+      const path = normalizeToolPath(rawPath)
+      if (path) files.add(path)
+    } else if (SHELL_TOOL_NAMES.has(name)) {
+      commands += 1
+    }
+  }
+  return { files: [...files], commands }
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    // fall through to textarea fallback
+  }
+  try {
+    const textarea = document.createElement('textarea')
+    textarea.value = text
+    textarea.style.position = 'fixed'
+    textarea.style.opacity = '0'
+    document.body.appendChild(textarea)
+    textarea.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(textarea)
+    return ok
+  } catch {
+    return false
+  }
 }
 
 function ToolCard({ tool }: { tool: BuilderToolEvent }) {
   return (
-    <details className="mt-1.5 rounded-md border border-neutral-800 bg-neutral-950/50">
-      <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-2.5 py-1.5 text-[11px]">
+    <Collapsible className="mt-1.5 rounded-md border border-neutral-800 bg-neutral-950/50">
+      <CollapsibleTrigger className="flex w-full cursor-pointer flex-wrap items-center gap-2 px-2.5 py-1.5 text-left text-[11px]">
         <Wrench className="size-3.5 text-amber-400/80" />
         <span className="font-mono text-neutral-300">{tool.name}</span>
         {tool.title && tool.title !== tool.name ? (
@@ -1116,8 +1581,8 @@ function ToolCard({ tool }: { tool: BuilderToolEvent }) {
         <Badge variant={toolStatusVariant(tool.status)} className="ml-auto">
           {tool.status}
         </Badge>
-      </summary>
-      <div className="space-y-2 border-t border-neutral-800 p-2.5">
+      </CollapsibleTrigger>
+      <CollapsibleContent className="space-y-2 border-t border-neutral-800 p-2.5">
         {tool.input !== undefined ? (
           <ToolPayload label="input" value={tool.input} />
         ) : null}
@@ -1127,8 +1592,8 @@ function ToolCard({ tool }: { tool: BuilderToolEvent }) {
         {tool.input === undefined && tool.output === undefined ? (
           <p className="text-[10px] text-neutral-600">无输入/输出</p>
         ) : null}
-      </div>
-    </details>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 
@@ -1214,7 +1679,7 @@ function StreamingBubble() {
       <div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-neutral-800 bg-neutral-900">
         <Bot className="size-3.5 text-emerald-400" />
       </div>
-      <div className="rounded-lg border border-neutral-800 bg-neutral-900 px-3 py-2">
+      <div className="px-3 py-2">
         <p className="mb-0.5 flex items-center gap-1.5 text-[10px] font-medium text-neutral-500">
           <span>Builder</span>
           <span className="font-mono font-normal text-neutral-600">
@@ -1259,6 +1724,7 @@ function mapHistory(messages: BuilderMessage[]): ChatMessage[] {
       usage,
       error,
       codeChanged: Boolean(message.code_changed),
+      streaming: Boolean(message.streaming),
     })
   }
 

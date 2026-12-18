@@ -140,6 +140,21 @@ function truncate(value: unknown): unknown {
   return value.length > MAX_TOOL_OUTPUT ? `${value.slice(0, MAX_TOOL_OUTPUT)}\n…[truncated]` : value;
 }
 
+function taskSignature(item: Json): string {
+  return [
+    String(item.title ?? ""),
+    String(item.status ?? ""),
+    String(item.detail ?? ""),
+    String(item.archived_at ?? ""),
+  ].join("|");
+}
+
+function allTasks(data: Json): Json[] {
+  const active = Array.isArray(data.items) ? (data.items as Json[]) : [];
+  const archived = Array.isArray(data.archived) ? (data.archived as Json[]) : [];
+  return [...active, ...archived];
+}
+
 
 async function walk(root: string, current = ""): Promise<string[]> {
   const entries = await readdir(join(root, current), { withFileTypes: true });
@@ -343,7 +358,7 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
   // 任务板同样存在 DB；只注入活跃任务（归档不注入），避免每轮重新 list
   let taskText = "[]";
   let archivedTaskCount = 0;
-  let initialTaskItems: Json[] = [];
+  let initialTaskState = new Map<string, string>();
   try {
     const response = await fetch(`${controlPlaneUrl}/agents/${agentId}/tasks`, {
       headers: controlPlaneHeaders,
@@ -351,9 +366,12 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
     if (response.ok) {
       const data = (await response.json()) as Json;
       const items = Array.isArray(data.items) ? (data.items as Json[]) : [];
-      initialTaskItems = items;
+      const archived = Array.isArray(data.archived) ? (data.archived as Json[]) : [];
+      initialTaskState = new Map(
+        allTasks(data).map((item) => [String(item.id), taskSignature(item)]),
+      );
       taskText = JSON.stringify(items);
-      archivedTaskCount = Array.isArray(data.archived) ? data.archived.length : 0;
+      archivedTaskCount = archived.length;
     }
   } catch {
     taskText = "[]";
@@ -362,8 +380,8 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
   const taskHint = [
     `[平台任务板] 当前活跃任务（id/title/status/detail；另有 ${archivedTaskCount} 条已归档，不注入）：`,
     taskText,
-    "硬规则：任何修改代码/design.json/工作区 AGENTS.md 之前，必须先把要做的事写进任务表：add 一条 todo 或把已有任务 update 为 doing；没有对应的 doing 任务不得修改代码。",
-    "做完标 done 并写 --detail 结果；停止/失败未完成改回 todo 或 blocked（blocked 必须在 detail 写清卡点）。",
+    "硬规则：任何修改代码/design.json/工作区 AGENTS.md 之前，必须在本轮通过 scripts/platform_tasks.mjs 把要做的事写进任务表：add 一条 todo 并 update 为 doing，或把已有任务 update 为 doing；没有本轮新建/更新的 doing 任务不得修改代码，禁止依赖上一轮遗留的 doing 当作本轮任务。",
+    "本轮修改完成后必须把对应任务标 done 并写 --detail 结果；停止/失败未完成改回 todo 或 blocked（blocked 必须在 detail 写清卡点）；任务表必须在本轮发生实际新增或更新。",
     "待做(todo)上限 10 条，满了不能再加：先完成、remove 或 archive 旧任务，或 update --status blocked 归档为阻塞。",
     "已完成只保留最近 5 条活跃，更早的平台自动归档；不要按聊天轮次/提问建任务，只记录可交付的工作项。",
   ].join("\n");
@@ -518,7 +536,7 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
       } catch (err) {
         stderr += `\nsync back failed: ${err instanceof Error ? err.message : String(err)}`;
       }
-      // 改代码前必须先进入任务表：本轮至少要有一条 doing 任务或本轮完成的任务
+      // 改代码前必须先进入任务表：只认本轮实际新增/更新的任务，旧 doing 不能算通过
       try {
         const taskResponse = await fetch(`${controlPlaneUrl}/agents/${agentId}/tasks`, {
           headers: controlPlaneHeaders,
@@ -528,23 +546,22 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
           const afterItems = Array.isArray(taskData.items)
             ? (taskData.items as Json[])
             : [];
-          const before = new Map(
-            initialTaskItems.map((item) => [
-              String(item.id),
-              `${String(item.title)}|${String(item.status)}|${String(item.detail)}`,
-            ]),
-          );
-          const touched = afterItems.filter(
+          const touchedNow = afterItems.filter(
             (item) =>
-              before.get(String(item.id)) !==
-              `${String(item.title)}|${String(item.status)}|${String(item.detail)}`,
+              initialTaskState.get(String(item.id)) !== taskSignature(item),
           );
-          const hasDoing = afterItems.some((item) => item.status === "doing");
-          const completedNow = touched.some((item) => item.status === "done");
-          if (!hasDoing && !completedNow) {
+          const progressedNow = touchedNow.some((item) =>
+            ["doing", "done", "blocked"].includes(String(item.status)),
+          );
+          if (touchedNow.length === 0) {
             sse(res, "text", {
               delta:
-                "\n\n> 平台提醒：本轮修改了代码，但任务表里没有 doing 任务，也没有本轮完成的任务。修改代码前必须先在任务表登记任务并开始执行（`node scripts/platform_tasks.mjs add/update`）。",
+                "\n\n> 平台提醒：本轮修改了代码，但任务表没有发生任何新增或更新（旧的 doing 也不算本轮更新）。必须在本轮通过 `node scripts/platform_tasks.mjs add/update` 登记任务并标为 doing，完成后标 done 并写 --detail。",
+            });
+          } else if (!progressedNow) {
+            sse(res, "text", {
+              delta:
+                "\n\n> 平台提醒：本轮任务表只新增/修改了 todo，没有本轮进行的 doing / done / blocked 任务状态。请在本轮通过 `node scripts/platform_tasks.mjs update <id> --status doing/done/blocked` 更新任务进度。",
             });
           }
         }
