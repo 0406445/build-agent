@@ -171,6 +171,8 @@ export function DebugDrawer({ agentId, open, selfTest, onClose }: DebugDrawerPro
   const timelineSeqRef = useRef(0)
   const resumingRef = useRef(false)
   const outputLoggedRef = useRef(false)
+  const timelineSourceRef = useRef<'selftest' | 'live'>('selftest')
+  const seededOutputRef = useRef<string | null>(null)
 
   useEffect(() => {
     if (!open || !agentId) return
@@ -207,6 +209,51 @@ export function DebugDrawer({ agentId, open, selfTest, onClose }: DebugDrawerPro
     }
   }, [])
 
+  // Builder agent 在对话里跑的自测：把脚本输出铺成执行时间线，
+  // 这样用户点开「调试」就能看到自测当时的执行顺序，不必再手动运行一遍。
+  useEffect(() => {
+    if (!open || !selfTest || timelineSourceRef.current === 'live') return
+    const view = parseSelfTest(selfTest)
+    const signature = `${selfTest.status ?? ''}|${view.raw}`
+    if (!view.raw || signature === seededOutputRef.current) return
+    seededOutputRef.current = signature
+
+    runStartedAtRef.current = Date.now()
+    timelineSeqRef.current = 0
+    const events: TimelineEvent[] = []
+    const add = (
+      kind: TimelineKind,
+      label: string,
+      opts?: { detail?: string; status?: TimelineEvent['status'] },
+    ) => {
+      timelineSeqRef.current += 1
+      events.push({
+        id: `self-${runStartedAtRef.current}-${timelineSeqRef.current}`,
+        at: timelineSeqRef.current * 40,
+        kind,
+        label,
+        detail: opts?.detail,
+        status: opts?.status,
+      })
+    }
+
+    add('start', `Builder 自测 · ${selfTestStatusLabel(selfTest.status)}`, {
+      detail: selfTest.input ? `输入：${selfTest.input}` : undefined,
+    })
+    if (view.build) add('node', `构建草稿：${view.build}`, { status: 'completed' })
+    for (const node of view.nodes) add('node', `节点完成：${node}`, { status: 'completed' })
+    for (const reply of view.replies) add('message', `回复：${reply}`)
+    if (view.interrupt) add('interrupt', `中断 · ${view.interrupt}`, { status: 'active' })
+    if (view.thread) add('done', `线程：${view.thread}`, { status: 'completed' })
+    if (events.length === 1) {
+      add('error', '自测未产生节点记录', {
+        status: 'failed',
+        detail: view.raw.slice(0, 200),
+      })
+    }
+    setTimeline(events)
+  }, [open, selfTest])
+
   function labelFor(nodeId: string): string {
     if (!graph) return nodeId
     const found = graph.nodes.find(
@@ -220,6 +267,8 @@ export function DebugDrawer({ agentId, open, selfTest, onClose }: DebugDrawerPro
     timelineSeqRef.current = 0
     outputLoggedRef.current = false
     resumingRef.current = false
+    timelineSourceRef.current = 'live'
+    seededOutputRef.current = null
     setTimeline([])
     setTools([])
   }
