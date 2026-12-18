@@ -20,6 +20,12 @@ import { getDraftGraph } from '@/api/graph'
 import type { RunStream } from '@/api/threads'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
+import { Textarea } from '@/components/ui/textarea'
 import { useTheme } from '@/hooks/useTheme'
 import { cn } from '@/lib/utils'
 
@@ -414,14 +420,16 @@ export function DebugDrawer({ agentId, open, selfTest, onClose }: DebugDrawerPro
                   </p>
                 </div>
               ) : null}
-              <details className="mt-2">
-                <summary className="cursor-pointer text-[10px] text-neutral-500">
+              <Collapsible className="mt-2">
+                <CollapsibleTrigger className="cursor-pointer text-[10px] text-neutral-500 transition-colors hover:text-neutral-300">
                   原始输出
-                </summary>
-                <pre className="mt-1 max-h-52 overflow-auto whitespace-pre-wrap break-words rounded bg-neutral-950/60 p-2 font-mono text-[10px] leading-4 text-neutral-400">
-                  {selfTestView.raw || '等待输出…'}
-                </pre>
-              </details>
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <pre className="mt-1 max-h-52 overflow-auto whitespace-pre-wrap break-words rounded bg-neutral-950/60 p-2 font-mono text-[10px] leading-4 text-neutral-400">
+                    {selfTestView.raw || '等待输出…'}
+                  </pre>
+                </CollapsibleContent>
+              </Collapsible>
             </div>
           ) : null}
 
@@ -542,7 +550,7 @@ export function DebugDrawer({ agentId, open, selfTest, onClose }: DebugDrawerPro
           onSubmit={(event) => void send(event)}
           className="shrink-0 border-t border-neutral-800 p-3"
         >
-          <textarea
+          <Textarea
             value={input}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={(event) => {
@@ -556,7 +564,7 @@ export function DebugDrawer({ agentId, open, selfTest, onClose }: DebugDrawerPro
             placeholder={
               interrupt ? '请先处理上方审批' : '对草稿说一句话，例如：列出所有待办'
             }
-            className="w-full resize-none rounded-md border border-neutral-800 bg-neutral-900 px-3 py-2 text-xs text-neutral-200 outline-none placeholder:text-neutral-600 focus-visible:border-neutral-600 disabled:opacity-60"
+            className="min-h-0 resize-none border-neutral-800 bg-neutral-900 px-3 py-2 text-xs text-neutral-200 focus-visible:border-neutral-600 focus-visible:ring-0 disabled:opacity-60"
           />
           <div className="mt-2 flex items-center justify-between">
             <span className="text-[10px] text-neutral-600">Enter 发送 · Shift+Enter 换行</span>

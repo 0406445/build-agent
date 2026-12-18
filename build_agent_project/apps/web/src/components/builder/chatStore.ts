@@ -21,6 +21,7 @@ export interface ChatMessage {
   usage?: BuilderUsageData
   error?: string | null
   streaming?: boolean
+  codeChanged?: boolean
 }
 
 export interface ChatState {

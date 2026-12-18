@@ -6,7 +6,7 @@ import json
 import re
 import uuid
 from collections.abc import AsyncIterator
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
@@ -32,17 +32,23 @@ from app.schemas.builder import (
     SessionOut,
 )
 from app.schemas.common import Page
-from app.services.builder_client import health as sidecar_health
-from app.services.builder_client import cancel as cancel_sidecar
 from app.services.attachments import (
     AttachmentError,
     copy_into_workspace,
     load_many,
     manifest,
 )
+from app.services.builder_client import cancel as cancel_sidecar
+from app.services.builder_client import health as sidecar_health
 from app.services.builder_client import stream_chat
 from app.services.code_source import workspace_dir
-from app.services.workspace import git_diff, list_files, read_file
+from app.services.workspace import (
+    commit_turn,
+    git_diff,
+    list_files,
+    read_file,
+    revert_turn,
+)
 
 router = APIRouter(tags=["builder"])
 
@@ -78,7 +84,7 @@ def _extract_progress(text: str, files: list[dict[str, Any]]) -> dict[str, Any]:
         "phase": phase or "unknown",
         "last_handoff": last or "",
         "next": nxt or "",
-        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(UTC).isoformat(),
         "source": source,
     }
 
@@ -160,21 +166,124 @@ async def batch_delete_sessions(
     )
 
 
-@router.get("/builder/sessions/{session_id}", response_model=SessionDetail)
-async def get_session_detail(session_id: uuid.UUID, session: Session) -> SessionDetail:
-    row = await _session_row(session, session_id)
-    messages = list(
+async def _ordered_messages(
+    session: AsyncSession, session_id: uuid.UUID
+) -> list[BuilderMessage]:
+    return list(
         (
             await session.scalars(
                 select(BuilderMessage)
-                .where(BuilderMessage.session_id == row.id)
+                .where(BuilderMessage.session_id == session_id)
                 .order_by(BuilderMessage.created_at.asc())
             )
         ).all()
     )
+
+
+async def _message_outs(
+    session: AsyncSession,
+    draft: Draft,
+    messages: list[BuilderMessage],
+) -> list[MessageOut]:
+    ids = [message.id for message in messages]
+    changed: set[uuid.UUID] = set()
+    if ids:
+        rows = (
+            await session.scalars(
+                select(WorkspaceSnapshot.message_id).where(
+                    WorkspaceSnapshot.draft_id == draft.id,
+                    WorkspaceSnapshot.message_id.in_(ids),
+                )
+            )
+        ).all()
+        changed = {row for row in rows if row is not None}
+    return [
+        MessageOut.model_validate(message).model_copy(
+            update={"code_changed": message.id in changed}
+        )
+        for message in messages
+    ]
+
+
+def _format_history(messages: list[BuilderMessage], max_chars: int = 12000) -> str:
+    """把分支会话里复制过来的历史对话拼成上下文，供新 OpenCode 会话继续。"""
+    parts: list[str] = []
+    for message in messages:
+        if message.role not in {"user", "assistant"}:
+            continue
+        text = (message.content or "").strip()
+        if not text:
+            continue
+        if len(text) > 2000:
+            text = text[:2000] + "…"
+        parts.append(("用户" if message.role == "user" else "Builder") + "：" + text)
+    if not parts:
+        return ""
+    joined = "\n\n".join(parts)
+    return joined[-max_chars:]
+
+
+@router.get("/builder/sessions/{session_id}", response_model=SessionDetail)
+async def get_session_detail(session_id: uuid.UUID, session: Session) -> SessionDetail:
+    row = await _session_row(session, session_id)
+    draft = await _draft(session, row.agent_id)
+    messages = await _ordered_messages(session, row.id)
     return SessionDetail(
         session=SessionOut.model_validate(row),
-        messages=[MessageOut.model_validate(m) for m in messages],
+        messages=await _message_outs(session, draft, messages),
+    )
+
+
+@router.post(
+    "/builder/sessions/{session_id}/messages/{message_id}/branch",
+    response_model=SessionDetail,
+    status_code=201,
+)
+async def branch_session_from_message(
+    session_id: uuid.UUID, message_id: uuid.UUID, session: Session
+) -> SessionDetail:
+    """从某条消息创建新对话：复制截至该消息的历史，开启全新 OpenCode 会话。"""
+    row = await _session_row(session, session_id)
+    await _draft(session, row.agent_id)
+    messages = await _ordered_messages(session, row.id)
+    target_index = next(
+        (index for index, message in enumerate(messages) if message.id == message_id),
+        None,
+    )
+    if target_index is None:
+        raise AppError("NOT_FOUND", f"message {message_id} not found", status_code=404)
+    target = messages[target_index]
+    if target.role not in {"user", "assistant"}:
+        raise AppError(
+            "VALIDATION_ERROR", "只能从用户或 Builder 消息创建新对话", status_code=400
+        )
+    sliced = messages[: target_index + 1]
+    base_title = row.title.strip() or "Builder 会话"
+    new_session = BuilderSession(
+        agent_id=row.agent_id,
+        title=f"{base_title[:48]} · 分支",
+        status="active",
+        external_session_id=None,
+        progress=row.progress,
+    )
+    session.add(new_session)
+    await session.flush()
+    for message in sliced:
+        session.add(
+            BuilderMessage(
+                session_id=new_session.id,
+                role=message.role,
+                content=message.content,
+                tool_calls=message.tool_calls,
+                created_at=message.created_at,
+            )
+        )
+    await session.commit()
+    await session.refresh(new_session)
+    copied = await _ordered_messages(session, new_session.id)
+    return SessionDetail(
+        session=SessionOut.model_validate(new_session),
+        messages=[MessageOut.model_validate(message) for message in copied],
     )
 
 
@@ -217,6 +326,17 @@ async def stream_message(
         except AttachmentError as exc:
             raise AppError("VALIDATION_ERROR", str(exc), status_code=400) from exc
 
+    # 分支出来的新会话没有 external_session_id，但带有复制过来的历史消息：
+    # 首轮把它拼进 prompt，让新的 OpenCode 会话知道之前聊过什么。
+    if not row.external_session_id:
+        prior = await _ordered_messages(session, row.id)
+        history_text = _format_history(prior)
+        if history_text:
+            prompt_content = (
+                "[历史对话（本会话从某条消息分支创建，以下是之前的对话内容）]\n"
+                f"{history_text}\n\n[当前消息]\n{prompt_content}"
+            )
+
     title_text = " ".join((content or display_content).split())[:60]
     if title_text and (
         not row.title.strip()
@@ -225,7 +345,15 @@ async def stream_message(
         )
     ):
         row.title = title_text
-    session.add(BuilderMessage(session_id=row.id, role="user", content=display_content))
+    user_message_id = uuid.uuid4()
+    session.add(
+        BuilderMessage(
+            id=user_message_id,
+            session_id=row.id,
+            role="user",
+            content=display_content,
+        )
+    )
     await session.commit()
 
     async def generate() -> AsyncIterator[str]:
@@ -237,7 +365,19 @@ async def stream_message(
         tokens = 0
         error: dict[str, Any] | None = None
 
-        yield sse("metadata", {"message_id": str(assistant_id), "session_id": str(row.id)})
+        yield sse(
+            "metadata",
+            {
+                "message_id": str(assistant_id),
+                "user_message_id": str(user_message_id),
+                "session_id": str(row.id),
+            },
+        )
+        # 先把上一轮遗留的未提交改动存成 checkpoint，这样本轮结束后的 commit 只包含本轮改动
+        try:
+            commit_turn(workspace, f"checkpoint before {row.id}")
+        except Exception:  # noqa: BLE001, S110 - git 不可用不应阻断对话
+            pass
         try:
             async for event, raw in stream_chat(
                 str(workspace), prompt_content, row.external_session_id, request_id=str(row.id)
@@ -272,6 +412,12 @@ async def stream_message(
             error = {"code": exc.code, "message": exc.message}
             yield sse("error", error)
 
+        turn_commit = ""
+        try:
+            turn_commit = commit_turn(workspace, f"builder turn {assistant_id}")
+        except Exception:  # noqa: BLE001 - 提交失败不阻断对话，仅禁用撤回
+            turn_commit = ""
+
         diff = {"patch": "", "files": []}
         try:
             diff = git_diff(workspace)
@@ -292,7 +438,7 @@ async def stream_message(
                 if external:
                     current.external_session_id = external
                 current.progress = _extract_progress("".join(text_parts), diff["files"])
-                current.updated_at = datetime.now(timezone.utc)
+                current.updated_at = datetime.now(UTC)
             db.add(
                 BuilderMessage(
                     id=assistant_id,
@@ -307,12 +453,13 @@ async def stream_message(
                     },
                 )
             )
-            if diff["patch"] or diff["files"]:
+            if turn_commit:
                 db.add(
                     WorkspaceSnapshot(
                         session_id=row.id,
+                        message_id=assistant_id,
                         draft_id=draft.id,
-                        git_commit="",
+                        git_commit=turn_commit,
                         diff=diff["patch"][:200000],
                     )
                 )
@@ -329,6 +476,7 @@ async def stream_message(
                 "session_id": str(row.id),
                 "external_session_id": external,
                 "diff": diff,
+                "code_changed": bool(turn_commit),
                 "error": error,
             },
         )
@@ -344,6 +492,48 @@ async def stream_message(
 async def cancel_session(session_id: uuid.UUID, session: Session) -> dict[str, bool]:
     await _session_row(session, session_id)
     return {"cancelled": await cancel_sidecar(str(session_id))}
+
+
+@router.post(
+    "/builder/sessions/{session_id}/messages/{message_id}/revert-code",
+    response_model=DiffResponse,
+)
+async def revert_message_code(
+    session_id: uuid.UUID, message_id: uuid.UUID, session: Session
+) -> DiffResponse:
+    """撤回某条 Builder 消息产生的代码改动（工作区 git 提交）。"""
+    row = await _session_row(session, session_id)
+    draft = await _draft(session, row.agent_id)
+    message = await session.get(BuilderMessage, message_id)
+    if message is None or message.session_id != row.id:
+        raise AppError("NOT_FOUND", f"message {message_id} not found", status_code=404)
+    snapshot = await session.scalar(
+        select(WorkspaceSnapshot).where(
+            WorkspaceSnapshot.draft_id == draft.id,
+            WorkspaceSnapshot.message_id == message_id,
+        )
+    )
+    if snapshot is None or not snapshot.git_commit:
+        raise AppError(
+            "VALIDATION_ERROR", "这条消息没有可撤回的代码改动", status_code=400
+        )
+    workspace = workspace_dir(draft)
+    revert_turn(workspace, snapshot.git_commit)
+    await session.delete(snapshot)
+    design_path = workspace / "design.json"
+    if design_path.is_file():
+        try:
+            design = json.loads(design_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            design = None
+        if design is not None:
+            draft.design = design
+    await session.commit()
+    try:
+        diff = git_diff(workspace)
+    except AppError as exc:
+        raise AppError(exc.code, exc.message, status_code=exc.status_code) from exc
+    return DiffResponse(**diff)
 
 
 @router.get("/agents/{agent_id}/draft/diff", response_model=DiffResponse)

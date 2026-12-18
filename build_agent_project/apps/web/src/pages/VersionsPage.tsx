@@ -37,8 +37,17 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Label } from '@/components/ui/label'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Textarea } from '@/components/ui/textarea'
 import { formatDateTime } from '@/lib/format'
-import { cn } from '@/lib/utils'
 
 type VersionTab = 'drafts' | 'published'
 
@@ -190,13 +199,17 @@ export function VersionsPage() {
         title="版本"
         description="草稿用于构建与验证；发布后的版本不可变，可随时回滚。"
         actions={
-          <Link
-            to={`/agents/${agentId ?? ''}/builder`}
-            className="inline-flex items-center gap-1.5 rounded-md border border-neutral-700 px-3 py-1.5 text-xs text-neutral-300 transition-colors hover:bg-neutral-800"
+          <Button
+            asChild
+            variant="outline"
+            size="sm"
+            className="gap-1.5 font-normal text-neutral-300"
           >
-            进入 Builder
-            <ArrowUpRight className="size-3.5" />
-          </Link>
+            <Link to={`/agents/${agentId ?? ''}/builder`}>
+              进入 Builder
+              <ArrowUpRight className="size-3.5" />
+            </Link>
+          </Button>
         }
       />
 
@@ -209,42 +222,43 @@ export function VersionsPage() {
         <div className="mt-4 flex items-center gap-2 rounded-lg border border-emerald-900/40 bg-emerald-950/10 px-3 py-2 text-xs text-emerald-300">
           <CheckCircle2 className="size-3.5" />
           <span className="flex-1">{notice}</span>
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="icon-xs"
             onClick={() => setNotice(null)}
-            className="text-emerald-500/70 hover:text-emerald-300"
+            className="size-5 text-emerald-500/70 hover:bg-transparent hover:text-emerald-300"
             aria-label="关闭提示"
           >
             <X className="size-3.5" />
-          </button>
+          </Button>
         </div>
       ) : null}
 
-      <div className="mt-4 flex items-center gap-1 rounded-lg border border-neutral-800 bg-neutral-900/40 p-1">
-        {tabLabels.map((item) => (
-          <button
-            key={item.key}
-            type="button"
-            onClick={() => setTab(item.key)}
-            className={cn(
-              'flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-2 text-xs font-medium transition-colors',
-              tab === item.key
-                ? 'bg-neutral-800 text-neutral-100'
-                : 'text-neutral-500 hover:text-neutral-300',
-            )}
-          >
-            {item.key === 'drafts' ? (
-              <GitBranch className="size-3.5" />
-            ) : (
-              <Rocket className="size-3.5" />
-            )}
-            {item.label}
-            <Badge variant="secondary">
-              {item.key === 'drafts' ? drafts.length : releases.length}
-            </Badge>
-          </button>
-        ))}
-      </div>
+      <Tabs
+        value={tab}
+        onValueChange={(value) => setTab(value as VersionTab)}
+        className="mt-4"
+      >
+        <TabsList className="flex w-full">
+          {tabLabels.map((item) => (
+            <TabsTrigger
+              key={item.key}
+              value={item.key}
+              className="flex-1 gap-2 px-4 py-2"
+            >
+              {item.key === 'drafts' ? (
+                <GitBranch className="size-3.5" />
+              ) : (
+                <Rocket className="size-3.5" />
+              )}
+              {item.label}
+              <Badge variant="secondary">
+                {item.key === 'drafts' ? drafts.length : releases.length}
+              </Badge>
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
 
       <div className="mt-4">
         {loading ? (
@@ -433,19 +447,16 @@ export function VersionsPage() {
           onConfirm={() => void confirmPublish()}
           onClose={() => setPublishTarget(null)}
         >
-          <label
-            htmlFor="publish-note"
-            className="text-xs font-medium text-neutral-400"
-          >
+          <Label htmlFor="publish-note" className="text-xs font-medium text-neutral-400">
             发布备注（可选）
-          </label>
-          <textarea
+          </Label>
+          <Textarea
             id="publish-note"
             value={note}
             onChange={(event) => setNote(event.target.value)}
             rows={3}
             placeholder="例如：首个可用版本"
-            className="w-full resize-none rounded-md border border-neutral-800 bg-neutral-950/60 px-3 py-2 text-xs text-neutral-200 outline-none focus-visible:border-neutral-600 focus-visible:ring-2 focus-visible:ring-neutral-800"
+            className="min-h-0 resize-none px-3 py-2 text-xs text-neutral-200"
           />
         </ActionDialog>
       ) : null}
@@ -506,52 +517,45 @@ function ActionDialog({
   children,
 }: ActionDialogProps) {
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-      onMouseDown={onClose}
+    <Dialog
+      open
+      onOpenChange={(next) => {
+        if (!next) onClose()
+      }}
+      className="max-w-md"
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        className="w-full max-w-md rounded-xl border border-neutral-800 bg-neutral-950 p-5 shadow-2xl"
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-medium text-neutral-100">{title}</h2>
-            <p className="mt-1 text-xs leading-5 text-neutral-500">
-              {description}
-            </p>
-          </div>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={onClose}
-            aria-label="关闭"
-          >
-            <X className="size-4" />
-          </Button>
+      <DialogHeader className="flex-row items-start justify-between gap-3 space-y-0">
+        <div>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription className="mt-1">{description}</DialogDescription>
         </div>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          onClick={onClose}
+          aria-label="关闭"
+        >
+          <X className="size-4" />
+        </Button>
+      </DialogHeader>
 
-        {children ? <div className="mt-4 space-y-1.5">{children}</div> : null}
+      {children ? <div className="mt-4 space-y-1.5">{children}</div> : null}
 
-        {error ? (
-          <p className="mt-3 break-words rounded-md border border-red-900/40 bg-red-950/10 px-3 py-2 text-xs text-red-300">
-            {error}
-          </p>
-        ) : null}
+      {error ? (
+        <p className="mt-3 break-words rounded-md border border-red-900/40 bg-red-950/10 px-3 py-2 text-xs text-red-300">
+          {error}
+        </p>
+      ) : null}
 
-        <div className="mt-5 flex justify-end gap-2">
-          <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button size="sm" onClick={onConfirm} disabled={busy}>
-            {busy ? <Loader2 className="size-3.5 animate-spin" /> : null}
-            {confirmLabel}
-          </Button>
-        </div>
-      </div>
-    </div>
+      <DialogFooter className="mt-5 flex-row justify-end gap-2">
+        <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>
+          取消
+        </Button>
+        <Button size="sm" onClick={onConfirm} disabled={busy}>
+          {busy ? <Loader2 className="size-3.5 animate-spin" /> : null}
+          {confirmLabel}
+        </Button>
+      </DialogFooter>
+    </Dialog>
   )
 }

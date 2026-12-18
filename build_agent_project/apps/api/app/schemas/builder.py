@@ -34,6 +34,7 @@ class MessageOut(BaseModel):
     content: str
     tool_calls: dict[str, Any] | None
     created_at: datetime
+    code_changed: bool = False
 
 
 class SessionDetail(BaseModel):

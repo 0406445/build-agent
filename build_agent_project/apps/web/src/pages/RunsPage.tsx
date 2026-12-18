@@ -9,6 +9,7 @@ import { PageHeader } from '@/components/layout/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { formatDateTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -79,26 +80,21 @@ export function RunsPage() {
         }
       />
 
-      <div className="mt-5 flex flex-wrap items-center gap-1 rounded-lg border border-neutral-800 bg-neutral-900/40 p-1">
-        {filters.map((filter) => (
-          <button
-            key={filter.key}
-            type="button"
-            onClick={() => setStatus(filter.key)}
-            className={cn(
-              'rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
-              status === filter.key
-                ? 'bg-neutral-800 text-neutral-100'
-                : 'text-neutral-500 hover:text-neutral-300',
-            )}
-          >
-            {filter.label}
-          </button>
-        ))}
-        <span className="ml-auto px-2 text-[11px] text-neutral-600">
-          {loading ? '加载中…' : `${runs.length} 条`}
-        </span>
-      </div>
+      <Tabs
+        value={status}
+        onValueChange={(value) => setStatus(value as StatusFilter)}
+      >
+        <TabsList className="mt-5 flex w-full flex-wrap gap-1">
+          {filters.map((filter) => (
+            <TabsTrigger key={filter.key} value={filter.key} className="px-3 py-1.5">
+              {filter.label}
+            </TabsTrigger>
+          ))}
+          <span className="ml-auto px-2 text-[11px] text-neutral-600">
+            {loading ? '加载中…' : `${runs.length} 条`}
+          </span>
+        </TabsList>
+      </Tabs>
 
       <div className="mt-4">
         {loading ? (

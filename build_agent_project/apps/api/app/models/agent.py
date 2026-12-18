@@ -66,6 +66,8 @@ class Draft(Base):
     )
     requirement: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     design: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    # Builder 对话里维护的任务板：[{id,title,status,detail,source,created_at,updated_at}]
+    tasks: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB, nullable=True)
     requirement_confirmed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

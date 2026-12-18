@@ -6,7 +6,9 @@ import {
   CheckCircle2,
   ClipboardList,
   Code2,
+  Gauge,
   Hammer,
+  KeyRound,
   Loader2,
   Lock,
   Unlock,
@@ -27,10 +29,9 @@ import { getDraftGraph } from '@/api/graph'
 import {
   confirmRequirement,
   getRequirement,
-  saveRequirement,
-  type RequirementInput,
 } from '@/api/requirement'
 import { BuildLogsDrawer } from '@/components/builder/BuildLogsDrawer'
+import { EnvDrawer, RuntimeDrawer } from '@/components/builder/AgentSettings'
 import { ChatPanel } from '@/components/builder/ChatPanel'
 import { CodePanel } from '@/components/builder/CodePanel'
 import { DebugDrawer } from '@/components/builder/DebugDrawer'
@@ -62,18 +63,18 @@ export function BuilderPage() {
   const [requirementNotice, setRequirementNotice] = useState<string | null>(
     null,
   )
-  const [savingRequirement, setSavingRequirement] = useState(false)
   const [confirmingRequirement, setConfirmingRequirement] = useState(false)
   const [requirementReloadToken, setRequirementReloadToken] = useState(0)
   const [design, setDesign] = useState<DesignPayload | null>(null)
-  const [designLoading, setDesignLoading] = useState(true)
-  const [designError, setDesignError] = useState<string | null>(null)
   const [designReloadToken, setDesignReloadToken] = useState(0)
   const [runtimeConfig, setRuntimeConfig] = useState<AgentRuntimeConfig | null>(null)
   const [runtimeLoading, setRuntimeLoading] = useState(true)
   const [runtimeSaving, setRuntimeSaving] = useState(false)
   const [runtimeError, setRuntimeError] = useState<string | null>(null)
   const [runtimeNotice, setRuntimeNotice] = useState<string | null>(null)
+  const [runtimeDrawerOpen, setRuntimeDrawerOpen] = useState(false)
+  const [envDrawerOpen, setEnvDrawerOpen] = useState(false)
+  const [tasksReloadToken, setTasksReloadToken] = useState(0)
 
   const [buildPhase, setBuildPhase] = useState<BuildPhase>('idle')
   const [buildMode, setBuildMode] = useState<BuildMode>('real')
@@ -149,8 +150,10 @@ export function BuilderPage() {
     setRequirement(null)
     setRequirementError(null)
     setRequirementNotice(null)
-    setSavingRequirement(false)
     setConfirmingRequirement(false)
+    setRuntimeDrawerOpen(false)
+    setEnvDrawerOpen(false)
+    setTasksReloadToken(0)
 
     return () => {
       invalidateRun()
@@ -185,22 +188,14 @@ export function BuilderPage() {
   }, [agentId, requirementReloadToken])
 
   useEffect(() => {
-    if (!agentId) {
-      setDesignLoading(false)
-      return
-    }
+    if (!agentId) return
     let cancelled = false
-    setDesignLoading(true)
-    setDesignError(null)
     getDesign(agentId)
       .then((value) => {
         if (!cancelled) setDesign(value)
       })
-      .catch((err: unknown) => {
-        if (!cancelled) setDesignError(getErrorMessage(err))
-      })
-      .finally(() => {
-        if (!cancelled) setDesignLoading(false)
+      .catch(() => {
+        // 设计契约只用于测试用例弹窗；读取失败时不阻塞主流程
       })
     return () => {
       cancelled = true
@@ -248,50 +243,24 @@ export function BuilderPage() {
 
   const requirementConfirmed = Boolean(requirement?.confirmed_at)
 
-  function handleSaveRequirement(input: RequirementInput) {
-    if (!agentId || savingRequirement || confirmingRequirement) return
-
-    setSavingRequirement(true)
-    setRequirementError(null)
-    setRequirementNotice(null)
-
-    void saveRequirement(agentId, input)
-      .then((saved) => {
-        setRequirement(saved)
-        setRequirementNotice(
-          saved.confirmed_at
-            ? '需求已保存'
-            : '需求已保存，目标/验收标准变更后需重新确认',
-        )
-      })
-      .catch((err: unknown) => {
-        setRequirementError(getErrorMessage(err))
-      })
-      .finally(() => {
-        setSavingRequirement(false)
-      })
-  }
-
-  function handleConfirmRequirement(input: RequirementInput) {
-    if (!agentId || savingRequirement || confirmingRequirement) return
+  function handleConfirmRequirement() {
+    if (!agentId || confirmingRequirement) return
 
     setConfirmingRequirement(true)
     setRequirementError(null)
     setRequirementNotice(null)
 
-    void (async () => {
-      try {
-        const saved = await saveRequirement(agentId, input)
-        setRequirement(saved)
-        const confirmed = await confirmRequirement(agentId)
+    void confirmRequirement(agentId)
+      .then((confirmed) => {
         setRequirement(confirmed)
         setRequirementNotice('需求已确认')
-      } catch (err: unknown) {
+      })
+      .catch((err: unknown) => {
         setRequirementError(getErrorMessage(err))
-      } finally {
+      })
+      .finally(() => {
         setConfirmingRequirement(false)
-      }
-    })()
+      })
   }
 
   function handleReloadRequirement() {
@@ -342,6 +311,10 @@ export function BuilderPage() {
   function handleDraftChanged(diff: DraftDiff | null) {
     setDraftDiff(diff)
     setDraftVersion((version) => version + 1)
+    // Builder 每轮可能通过脚本更新需求卡/任务表或撤回代码，轮次结束统一刷新
+    setRequirementReloadToken((token) => token + 1)
+    setTasksReloadToken((token) => token + 1)
+    setDesignReloadToken((token) => token + 1)
 
     const changed = Boolean(
       diff && (diff.patch.trim() || diff.files.length > 0),
@@ -349,7 +322,6 @@ export function BuilderPage() {
     if (changed) {
       setDraftDirty(true)
       setShowDiffVersion((version) => version + 1)
-      setDesignReloadToken((token) => token + 1)
     }
   }
 
@@ -612,10 +584,34 @@ export function BuilderPage() {
             variant={showPanels ? 'secondary' : 'outline'}
             size="sm"
             onClick={() => setShowPanels((value) => !value)}
-            title="显示/隐藏需求、设计与验证"
+            title="显示/隐藏需求摘要与任务表"
           >
             <ClipboardList className="size-3.5" />
             需求/设计
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setEnvDrawerOpen(true)
+              setRuntimeDrawerOpen(false)
+            }}
+            title="管理 Agent 环境变量"
+          >
+            <KeyRound className="size-3.5" />
+            环境变量
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setRuntimeDrawerOpen(true)
+              setEnvDrawerOpen(false)
+            }}
+            title="配置运行资源"
+          >
+            <Gauge className="size-3.5" />
+            运行资源
           </Button>
           <AgentTabs agentId={agentId ?? ''} />
         </div>
@@ -677,34 +673,15 @@ export function BuilderPage() {
         ) : null}
         {showPanels ? (
           <GatePanel
-          agentId={agentId}
-          requirement={requirement}
-          requirementLoading={requirementLoading}
-          requirementError={requirementError}
-          requirementNotice={requirementNotice}
-          savingRequirement={savingRequirement}
-          confirmingRequirement={confirmingRequirement}
-          onReloadRequirement={handleReloadRequirement}
-          onSaveRequirement={handleSaveRequirement}
-          onConfirmRequirement={handleConfirmRequirement}
-          buildPhase={buildPhase}
-          buildMode={buildMode}
-          build={build}
-          buildError={buildError}
-          graphPhase={graphPhase}
-          graphNodeCount={graphNodeCount}
-          onViewLogs={() => setLogsOpen(true)}
-          onMockBuild={handleMockBuild}
-          design={design}
-          designLoading={designLoading}
-          designError={designError}
-          onReloadDesign={() => setDesignReloadToken((token) => token + 1)}
-          runtimeConfig={runtimeConfig}
-          runtimeLoading={runtimeLoading}
-          runtimeSaving={runtimeSaving}
-          runtimeError={runtimeError}
-          runtimeNotice={runtimeNotice}
-          onSaveRuntimeConfig={handleSaveRuntimeConfig}
+            agentId={agentId}
+            requirement={requirement}
+            requirementLoading={requirementLoading}
+            requirementError={requirementError}
+            requirementNotice={requirementNotice}
+            confirmingRequirement={confirmingRequirement}
+            onReloadRequirement={handleReloadRequirement}
+            onConfirmRequirement={handleConfirmRequirement}
+            tasksReloadToken={tasksReloadToken}
           />
         ) : null}
         </div>
@@ -741,6 +718,23 @@ export function BuilderPage() {
         buildId={build?.id ?? null}
         open={logsOpen && build !== null}
         onClose={() => setLogsOpen(false)}
+      />
+
+      <EnvDrawer
+        agentId={agentId}
+        open={envDrawerOpen}
+        onClose={() => setEnvDrawerOpen(false)}
+      />
+
+      <RuntimeDrawer
+        open={runtimeDrawerOpen}
+        onClose={() => setRuntimeDrawerOpen(false)}
+        config={runtimeConfig}
+        loading={runtimeLoading}
+        saving={runtimeSaving}
+        error={runtimeError}
+        notice={runtimeNotice}
+        onSave={handleSaveRuntimeConfig}
       />
     </div>
   )

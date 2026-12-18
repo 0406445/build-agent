@@ -136,7 +136,7 @@ start_app() {
     ok "builder already up ($builder_url)"
   else
     say "[builder] :${BUILDER_PORT}"
-    ( cd services/builder && nohup npm run dev >"$LOG_DIR/builder.log" 2>&1 & echo $! >"$LOG_DIR/builder.pid" )
+    ( cd services/builder && nohup npm run dev >"$LOG_DIR/builder.log" 2>&1 & echo $! >"$LOG_DIR/builder.pid" ) >/dev/null 2>&1
     wait_url "$builder_url" builder 40 || true
   fi
 
@@ -145,7 +145,7 @@ start_app() {
     ok "api already up ($api_url)"
   else
     say "[api] :${API_PORT}"
-    ( cd apps/api && nohup uv run uvicorn app.main:app --port "$API_PORT" >"$LOG_DIR/api.log" 2>&1 & echo $! >"$LOG_DIR/api.pid" )
+    ( cd apps/api && nohup uv run uvicorn app.main:app --port "$API_PORT" >"$LOG_DIR/api.log" 2>&1 & echo $! >"$LOG_DIR/api.pid" ) >/dev/null 2>&1
     wait_url "$api_url" api 60 || true
   fi
 
@@ -154,7 +154,7 @@ start_app() {
     ok "web already up ($web_url)"
   else
     say "[web] :${WEB_PORT}"
-    ( cd apps/web && nohup npm run dev -- --port "$WEB_PORT" --strictPort >"$LOG_DIR/web.log" 2>&1 & echo $! >"$LOG_DIR/web.pid" )
+    ( cd apps/web && nohup npm run dev -- --port "$WEB_PORT" --strictPort >"$LOG_DIR/web.log" 2>&1 & echo $! >"$LOG_DIR/web.pid" ) >/dev/null 2>&1
     wait_url "$web_url" web 40 || true
   fi
 }
@@ -187,21 +187,68 @@ status_app() {
   printf '  %-8s %-28s %s\n' "redis" "localhost:${REDIS_PORT}" "$(nc -z localhost "$REDIS_PORT" 2>/dev/null && echo UP || echo DOWN)"
 }
 
-case "${1:-up}" in
+# 前台常驻：持续输出 api / builder / web 日志；Ctrl+C 停止全部应用进程
+follow_logs() {
+  touch "$LOG_DIR/api.log" "$LOG_DIR/builder.log" "$LOG_DIR/web.log"
+  FOLLOW_PID=""
+  cleanup_follow() {
+    trap - INT TERM
+    pkill -f "tail -n 20 -F ${LOG_DIR}/api.log ${LOG_DIR}/builder.log ${LOG_DIR}/web.log" 2>/dev/null || true
+    if [[ -n "${FOLLOW_PID:-}" ]]; then
+      kill "$FOLLOW_PID" 2>/dev/null || true
+    fi
+    say "收到退出信号，停止服务…"
+    stop_app
+    exit 0
+  }
+  trap cleanup_follow INT TERM
+
+  echo
+  say "开发环境已常驻，Ctrl+C 停止全部服务"
+  echo "  Web        http://localhost:${WEB_PORT}"
+  echo "  API        http://localhost:${API_PORT}/docs"
+  echo "  Builder    http://localhost:${BUILDER_PORT}/health"
+  echo "  Workspaces ${WORKSPACES_DIR} (volume: ${WORKSPACES_VOLUME})"
+  echo
+
+  tail -n 20 -F "$LOG_DIR/api.log" "$LOG_DIR/builder.log" "$LOG_DIR/web.log" 2>/dev/null \
+    | awk '
+        /^==> .*\/api\.log <==$/ { prefix = "[api] "; next }
+        /^==> .*\/builder\.log <==$/ { prefix = "[builder] "; next }
+        /^==> .*\/web\.log <==$/ { prefix = "[web] "; next }
+        { print prefix $0; fflush() }
+      ' &
+  FOLLOW_PID=$!
+  wait "$FOLLOW_PID" || true
+}
+
+START_MODE="${1:-up}"
+DETACH=""
+if [[ "$START_MODE" == "up" || "$START_MODE" == "start" ]]; then
+  if [[ "${2:-}" == "-d" || "${2:-}" == "--detach" ]]; then
+    DETACH=1
+  fi
+fi
+
+case "$START_MODE" in
   up|start)
     ensure_deps
     start_db
     ensure_workspace_volume
     migrate_workspaces
     start_app
-    echo
-    say "启动完成"
-    echo "  Web        http://localhost:${WEB_PORT}"
-    echo "  API        http://localhost:${API_PORT}/docs"
-    echo "  Builder    http://localhost:${BUILDER_PORT}/health"
-    echo "  Workspaces ${WORKSPACES_DIR} (volume: ${WORKSPACES_VOLUME})"
-    echo "  日志       .dev/*.log"
-    echo "  停止       ./dev.sh down"
+    if [[ -n "$DETACH" ]]; then
+      echo
+      say "启动完成（后台）"
+      echo "  Web        http://localhost:${WEB_PORT}"
+      echo "  API        http://localhost:${API_PORT}/docs"
+      echo "  Builder    http://localhost:${BUILDER_PORT}/health"
+      echo "  Workspaces ${WORKSPACES_DIR} (volume: ${WORKSPACES_VOLUME})"
+      echo "  日志       .dev/*.log"
+      echo "  停止       ./dev.sh down"
+    else
+      follow_logs
+    fi
     ;;
   down|stop)
     stop_app
@@ -213,6 +260,12 @@ case "${1:-up}" in
     ensure_workspace_volume
     migrate_workspaces
     start_app
+    echo
+    say "重启完成（后台）"
+    echo "  Web        http://localhost:${WEB_PORT}"
+    echo "  API        http://localhost:${API_PORT}/docs"
+    echo "  Builder    http://localhost:${BUILDER_PORT}/health"
+    echo "  日志       .dev/*.log（./dev.sh logs 跟踪输出）"
     ;;
   status)
     status_app
@@ -226,10 +279,11 @@ case "${1:-up}" in
     ;;
   *)
     cat <<'USAGE'
-用法: ./dev.sh [up|down|restart|status|logs [api|web|builder]]
-  up       启动数据库 + API + Builder + Web（默认）
+用法: ./dev.sh [up [-d]|down|restart|status|logs [api|web|builder]]
+  up       前台启动数据库 + API + Builder + Web，持续输出日志（Ctrl+C 停止应用）
+  up -d    后台启动应用（日志写入 .dev/*.log）
   down     停止应用进程（数据库保留）
-  restart  重启应用
+  restart  后台重启应用
   status   查看服务状态
   logs     跟踪日志
 USAGE

@@ -190,13 +190,14 @@ export function GraphPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-neutral-500">
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
             onClick={showMain}
-            className="rounded px-1.5 py-0.5 transition-colors hover:bg-neutral-900 hover:text-neutral-300"
+            className="h-auto px-1.5 py-0.5 text-xs font-normal text-neutral-500 hover:bg-neutral-900 hover:text-neutral-300"
           >
             主图
-          </button>
+          </Button>
           {namespace ? (
             <>
               <ChevronRight className="size-3 text-neutral-700" />
@@ -240,13 +241,12 @@ export function GraphPage() {
                   当前草稿还没有可用图谱。请先到 Builder 完成需求确认并构建草稿。
                 </p>
               </div>
-              <Link
-                to={`/agents/${agentId ?? ''}/builder`}
-                className="inline-flex items-center gap-2 rounded-md border border-neutral-700 px-3 py-1.5 text-xs text-neutral-300 transition-colors hover:bg-neutral-800"
-              >
-                去 Builder 构建
-                <ChevronRight className="size-3.5" />
-              </Link>
+              <Button asChild variant="outline" size="sm" className="font-normal text-neutral-300">
+                <Link to={`/agents/${agentId ?? ''}/builder`}>
+                  去 Builder 构建
+                  <ChevronRight className="size-3.5" />
+                </Link>
+              </Button>
             </div>
           ) : error ? (
             <div className="w-full p-4">

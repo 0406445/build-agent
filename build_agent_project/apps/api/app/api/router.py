@@ -16,6 +16,7 @@ from app.api.routes import (
     runtime as runtime_routes,
     requirement,
     settings as settings_routes,
+    tasks,
     threads,
     tools,
     verify,
@@ -31,6 +32,7 @@ api_router.include_router(runtime_routes.router)
 api_router.include_router(debug.router)
 api_router.include_router(verify.router)
 api_router.include_router(requirement.router)
+api_router.include_router(tasks.router)
 api_router.include_router(releases.router)
 api_router.include_router(threads.router)
 api_router.include_router(tools.router)

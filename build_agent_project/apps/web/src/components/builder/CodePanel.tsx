@@ -21,6 +21,7 @@ import {
 } from '@/api/builder'
 import { ApiClientError, getErrorMessage } from '@/api/client'
 import { Button } from '@/components/ui/button'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { formatDuration } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { BuildMode, BuildPhase } from './types'
@@ -167,37 +168,24 @@ export function CodePanel({
   return (
     <section className="flex min-h-[520px] flex-col overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/30 xl:min-h-0">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-800 px-3 py-2">
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setCodeTab('code')}
-            className={cn(
-              'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors',
-              codeTab === 'code'
-                ? 'bg-neutral-800 text-neutral-100'
-                : 'text-neutral-500 hover:text-neutral-300',
-            )}
-          >
-            <FileCode2 className="size-3.5" />
-            代码
-          </button>
-          <button
-            type="button"
-            onClick={() => setCodeTab('diff')}
-            className={cn(
-              'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors',
-              codeTab === 'diff'
-                ? 'bg-neutral-800 text-neutral-100'
-                : 'text-neutral-500 hover:text-neutral-300',
-            )}
-          >
-            <FileDiff className="size-3.5" />
-            Diff
-            {dirty ? (
-              <span className="size-1.5 rounded-full bg-amber-400" />
-            ) : null}
-          </button>
-        </div>
+        <Tabs
+          value={codeTab}
+          onValueChange={(value) => setCodeTab(value as CodeTab)}
+        >
+          <TabsList className="gap-1 border-0 bg-transparent p-0">
+            <TabsTrigger value="code">
+              <FileCode2 className="size-3.5" />
+              代码
+            </TabsTrigger>
+            <TabsTrigger value="diff">
+              <FileDiff className="size-3.5" />
+              Diff
+              {dirty ? (
+                <span className="size-1.5 rounded-full bg-amber-400" />
+              ) : null}
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
 
         <div className="flex items-center gap-2">
           {!canBuild ? (
@@ -244,20 +232,20 @@ export function CodePanel({
                 {files.map((file) => {
                   const active = file.path === selectedPath
                   return (
-                    <button
+                    <Button
                       key={file.path}
-                      type="button"
+                      variant="ghost"
                       onClick={() => setSelectedPath(file.path)}
                       className={cn(
-                        'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] transition-colors',
+                        'h-auto w-full justify-start gap-2 rounded px-2 py-1.5 text-left text-[11px] font-normal',
                         active
-                          ? 'bg-neutral-800 text-neutral-100'
+                          ? 'bg-neutral-800 text-neutral-100 hover:bg-neutral-800 hover:text-neutral-100'
                           : 'text-neutral-500 hover:bg-neutral-900 hover:text-neutral-300',
                       )}
                     >
                       <FileIcon path={file.path} />
                       <span className="truncate">{file.path}</span>
-                    </button>
+                    </Button>
                   )
                 })}
               </div>

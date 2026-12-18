@@ -66,12 +66,16 @@ export interface BuilderDoneData {
   session_id?: string
   external_session_id?: string
   diff?: DraftDiff | null
+  code_changed?: boolean
   files?: DraftDiffFile[]
   error?: string | null
 }
 
 export type BuilderStreamEvent =
-  | { event: 'metadata'; data: { message_id: string; session_id: string } }
+  | {
+      event: 'metadata'
+      data: { message_id: string; user_message_id?: string; session_id: string }
+    }
   | { event: 'text'; data: { delta: string } }
   | { event: 'tool'; data: BuilderToolData }
   | { event: 'self_test'; data: BuilderSelfTestData }
@@ -158,6 +162,24 @@ export interface CancelBuilderResult {
 export function cancelBuilder(sessionId: string): Promise<CancelBuilderResult> {
   return apiPost<CancelBuilderResult>(
     `/builder/sessions/${encodeURIComponent(sessionId)}/cancel`,
+  )
+}
+
+export function branchSessionFromMessage(
+  sessionId: string,
+  messageId: string,
+): Promise<BuilderSessionDetail> {
+  return apiPost<BuilderSessionDetail>(
+    `/builder/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/branch`,
+  )
+}
+
+export function revertMessageCode(
+  sessionId: string,
+  messageId: string,
+): Promise<DraftDiff> {
+  return apiPost<DraftDiff>(
+    `/builder/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/revert-code`,
   )
 }
 

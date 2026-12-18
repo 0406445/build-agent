@@ -36,10 +36,9 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Select } from '@/components/ui/select'
 import { formatDateTime } from '@/lib/format'
-
-const SELECT_CLASS =
-  'flex h-9 w-full rounded-md border border-neutral-800 bg-neutral-950/60 px-3 py-1 text-sm text-neutral-100 shadow-sm outline-none transition-colors focus-visible:border-neutral-600 focus-visible:ring-2 focus-visible:ring-neutral-800 disabled:cursor-not-allowed disabled:opacity-50'
 
 const PROVIDER_BASE_URLS: Record<string, string[]> = {
   ollama: ['https://ollama.com', 'http://localhost:11434'],
@@ -361,19 +360,13 @@ export function SettingsPage() {
             ) : (
               <div className="space-y-4">
                 <div className="space-y-1.5">
-                  <label
-                    htmlFor="settings-provider"
-                    className="text-xs font-medium text-neutral-400"
-                  >
-                    Provider
-                  </label>
-                  <select
+                  <Label htmlFor="settings-provider">Provider</Label>
+                  <Select
                     id="settings-provider"
                     value={provider}
                     onChange={(event) =>
                       handleProviderChange(event.target.value)
                     }
-                    className={SELECT_CLASS}
                   >
                     {providerOptions.length === 0 ? (
                       <option value="">默认</option>
@@ -384,15 +377,10 @@ export function SettingsPage() {
                         </option>
                       ))
                     )}
-                  </select>
+                  </Select>
                 </div>
                 <div className="space-y-1.5">
-                  <label
-                    htmlFor="settings-base-url"
-                    className="text-xs font-medium text-neutral-400"
-                  >
-                    Base URL
-                  </label>
+                  <Label htmlFor="settings-base-url">Base URL</Label>
                   <Input
                     id="settings-base-url"
                     value={baseUrl}
@@ -407,14 +395,9 @@ export function SettingsPage() {
                   </datalist>
                 </div>
                 <div className="space-y-1.5">
-                  <label
-                    htmlFor="settings-model"
-                    className="text-xs font-medium text-neutral-400"
-                  >
-                    默认模型
-                  </label>
+                  <Label htmlFor="settings-model">默认模型</Label>
                   {availableModels.length > 0 && !customModel ? (
-                    <select
+                    <Select
                       id="settings-model"
                       value={modelName}
                       onChange={(event) => {
@@ -427,7 +410,6 @@ export function SettingsPage() {
                           setModelName(value)
                         }
                       }}
-                      className={SELECT_CLASS}
                     >
                       {modelOptions.map((item) => (
                         <option key={item} value={item}>
@@ -435,7 +417,7 @@ export function SettingsPage() {
                         </option>
                       ))}
                       <option value="__custom__">自定义…</option>
-                    </select>
+                    </Select>
                   ) : (
                     <div className="flex gap-2">
                       <Input
@@ -477,12 +459,7 @@ export function SettingsPage() {
                   )}
                 </div>
                 <div className="space-y-1.5">
-                  <label
-                    htmlFor="settings-api-key"
-                    className="text-xs font-medium text-neutral-400"
-                  >
-                    API Key
-                  </label>
+                  <Label htmlFor="settings-api-key">API Key</Label>
                   <Input
                     id="settings-api-key"
                     type="password"
@@ -713,12 +690,7 @@ export function SettingsPage() {
         <CardContent className="space-y-3">
           <div className="flex flex-wrap items-end gap-2">
             <div className="min-w-64 flex-1 space-y-1.5">
-              <label
-                htmlFor="settings-api-token"
-                className="text-xs font-medium text-neutral-400"
-              >
-                X-API-Key
-              </label>
+              <Label htmlFor="settings-api-token">X-API-Key</Label>
               <Input
                 id="settings-api-token"
                 type="password"

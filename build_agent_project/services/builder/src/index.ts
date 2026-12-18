@@ -46,6 +46,31 @@ const TEMPLATE_DIR =
   process.env.BUILDER_TEMPLATE ?? resolvePath(process.cwd(), "../../agent-template-min");
 // 这些是 Builder 的只读资产，不写回 Agent 工作区；工作区自己的 AGENTS.md 归 Agent
 const ASSET_NAMES = new Set(["skills", "scripts", "tests", "opencode.json", ".attachments"]);
+function terminateChild(child: ChildProcess): void {
+  if (child.exitCode !== null) return;
+  const signalGroup = (signal: NodeJS.Signals): void => {
+    try {
+      if (process.platform !== "win32" && child.pid) {
+        process.kill(-child.pid, signal);
+      } else {
+        child.kill(signal);
+      }
+    } catch {
+      try {
+        child.kill(signal);
+      } catch {
+        /* already gone */
+      }
+    }
+  };
+  signalGroup("SIGTERM");
+  const timer = setTimeout(() => {
+    if (child.exitCode === null) signalGroup("SIGKILL");
+  }, 4000);
+  timer.unref?.();
+  child.once("close", () => clearTimeout(timer));
+}
+
 function extractSelftestInput(command: string): string {
   const match = command.match(/--input(?:=|\s+)(?:"([^"]*)"|'([^']*)'|(\S+))/);
   return (match?.[1] ?? match?.[2] ?? match?.[3] ?? "").trim();
@@ -319,11 +344,33 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
     confirmed_at: requirementCard?.confirmed_at ?? null,
   });
 
+  // 任务板同样存在 DB；注入给 Builder，避免每轮重新 list
+  let taskText = "[]";
+  try {
+    const response = await fetch(`${controlPlaneUrl}/agents/${agentId}/tasks`, {
+      headers: controlPlaneHeaders,
+    });
+    if (response.ok) {
+      const data = (await response.json()) as Json;
+      taskText = JSON.stringify(data.items ?? []);
+    }
+  } catch {
+    taskText = "[]";
+  }
+
+  const taskHint = [
+    "[平台任务板] 当前任务（id/title/status/detail）：",
+    taskText,
+    "用 scripts/platform_tasks.mjs 维护：用户确认要做什么时加 todo；开始做标 doing；做完标 done 并写结果；废弃的删掉。",
+    "只记录可交付的工作项，不要把闲聊、问答、澄清问题写成任务。",
+  ].join("\n");
+
   if (requirementConfirmed) {
     args.push(
       [
         "[平台上下文] 需求卡（用户已确认）：",
         cardText,
+        taskHint,
         "需求卡已确认只代表整体业务方向已对齐，不代表本轮可以自动修改代码，也不需要重新确认整张需求卡。",
         "每次修改代码前仍需确认具体修改点：",
         "1) 只有用户本条消息明确说明要修改什么（对象、期望行为清晰），或明确确认了你上一轮提出的具体修改点，才允许修改代码/design.json/工作区 AGENTS.md；",
@@ -339,8 +386,10 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
       [
         "[平台门禁] 当前需求卡尚未确认（confirmed_at=null）。",
         `当前需求卡内容：${cardText}`,
+        taskHint,
         "本轮只允许：1) 在回复正文里向用户提问，不要调用 question/ask 工具；",
-        "2) 调用 scripts/platform_requirement.mjs 把已经聊清楚的需求写入需求卡。",
+        "2) 调用 scripts/platform_requirement.mjs 把已经聊清楚的需求写入需求卡；",
+        "3) 用 scripts/platform_tasks.mjs 维护任务板（只改任务，不改代码）。",
         "禁止修改 agent/、design.json、AGENTS.md；禁止 build / 自测。",
         "用户口头说「按这个做 / 你看着办」不算确认：请提醒用户在右侧需求卡点击确认，然后结束本轮。",
         "用户只是打招呼或需求不清时，只问 1-3 个问题并结束本轮。",
@@ -368,12 +417,12 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
   };
 
   const timer = setTimeout(() => {
-    child?.kill("SIGTERM");
+    if (child) terminateChild(child);
   }, MAX_RUNTIME_MS);
 
   req.on("close", () => {
     if (!finished) {
-      child?.kill("SIGTERM");
+      if (child) terminateChild(child);
       finished = true;
       clearTimeout(timer);
     }
@@ -390,6 +439,7 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
         WORKSPACE_PATH: workspace,
       },
       stdio: ["ignore", "pipe", "pipe"],
+      detached: process.platform !== "win32",
     });
     if (requestId) active.set(requestId, child);
   } catch (err) {
@@ -533,7 +583,7 @@ const server = createServer(async (req, res) => {
     const requestId = body && typeof body.request_id === "string" ? body.request_id : "";
     const child = requestId ? active.get(requestId) : undefined;
     if (child) {
-      child.kill("SIGTERM");
+      terminateChild(child);
       active.delete(requestId);
       sendJson(res, 200, { cancelled: true });
     } else {

@@ -65,6 +65,28 @@ JSON
   `{"text":"用真实接口还是示例数据？","resolved":false}`；全部问清后才写 `[]`
   （还有未解决问题时用户无法点确认）。
 
+### 任务表（平台任务板）
+
+Builder 页右侧「需求/设计」面板只读展示任务表（这个 Agent 要做的事和任务进度）。
+任务存在平台 DB，**不要写进工作区文件**，由你用脚本维护：
+
+```bash
+node scripts/platform_tasks.mjs list
+node scripts/platform_tasks.mjs add "实现退款查询工具" --detail "tools.py"
+node scripts/platform_tasks.mjs update <id> --status doing
+node scripts/platform_tasks.mjs done <id> --detail "已实现并通过 smoke"
+node scripts/platform_tasks.mjs remove <id>
+```
+
+维护规则：
+
+- **用户明确要做的事** → 一条 `todo`；开始做 → `doing`；做完 → `done` 并写结果；不需要了 → `remove`；
+- 一个任务是一件**可交付的工作**（改工具 / 加节点 / 接知识库 / 补验证），
+  不要按聊天轮次、提问或解释拆任务；
+- 不要重复建同一个任务；列表保持 3-8 条，已完成的只保留最近几条；
+- 每轮结束前检查任务状态是否和实际交付一致；不一致先改任务表，再结束本轮；
+- 需求未确认时也可以维护任务表（只是元数据，不改代码）。
+
 ### 什么时候必须先问
 
 出现任一情况，本轮只回答/澄清，不动代码：
@@ -120,7 +142,8 @@ JSON
    - 需求未确认 → 只写卡 + 请用户确认；
    - 用户明确说清要改什么，或明确确认了你上一轮提出的具体修改点 → 按 Intent Routing 读 skill 动手；
 4. **动手**：只改用户明确要求或已确认的点，不顺手夹带其他改动；对照现有实现判断差距；
-5. **交付**：有代码/设计变更时输出「交付摘要」。
+5. **维护任务表**：本轮要做的/做完的写进任务板（见「任务表」），完成状态与交付一致；
+6. **交付**：有代码/设计变更时输出「交付摘要」。
 
 - 用户说「继续 / 你看着办 / 完善一下」但没有明确要改什么时，**不要擅自改代码**；先给出 1-3 条具体修改建议并请用户确认；
 - 用户确认了你上一轮列出的具体修改点（如「可以，按你说的改」）后，下一轮直接实施这些点，不要重复追问；
@@ -145,7 +168,7 @@ JSON
 每个 Agent 有自己的运行时环境变量，由平台加密存储，容器启动时注入到进程环境，
 Agent 代码里直接 `os.environ.get("KEY")` / `os.getenv("KEY")` 读取即可：
 
-- 平台 UI：Builder 页右侧「环境变量」卡片可查看名称、添加、删除（值只显示 masked，不回显明文）；
+- 平台 UI：Builder 页顶栏「环境变量」可查看名称、添加、删除（值只显示 masked，不回显明文）；
 - Builder 对话里：用平台脚本 `scripts/platform_env.mjs` 设置（用户明确要求设置/修改/删除 env 时才执行）：
 
 ```bash
@@ -186,7 +209,7 @@ node scripts/platform_env.mjs delete MY_API_KEY
 - **没有** `agent/graph_hitl.py`、`agent/subgraphs/`、`agent/agents/`、`agent/rag.py`、`agent/mcp_example.py`；
   需要时按对应 skill 新建；新建子 Agent 模块时按 `create-agent` 的约定导出编译图并在主图挂载/包成工具调用；
 - 模板里没有示例工具，也不要把示例工具加回来；这个 Agent 不需要工具时保持 `TOOLS = []`；
-- `scripts/` 下只有平台注入的 `platform_requirement.mjs`、`platform_selftest.mjs`，不要依赖其他脚本；
+- `scripts/` 下只有平台注入的 `platform_requirement.mjs`、`platform_selftest.mjs`、`platform_env.mjs`、`platform_tasks.mjs`，不要依赖其他脚本；
 - 任何「基线数字」（节点数、边数、工具数）以你改动前实测为准，不要背数字、不要照抄示例里的期望值。
 
 ## 代码与产物契约

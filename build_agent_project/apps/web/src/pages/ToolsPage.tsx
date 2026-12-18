@@ -23,6 +23,13 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
 
 export function ToolsPage() {
   const { agentId } = useParams<{ agentId: string }>()
@@ -78,13 +85,12 @@ export function ToolsPage() {
         title="工具"
         description="查看已发布版本暴露的工具，并用 JSON 参数做一次受限测试。"
         actions={
-          <Link
-            to={`/agents/${agentId ?? ''}/builder`}
-            className="inline-flex items-center gap-1.5 rounded-md border border-neutral-700 px-3 py-1.5 text-xs text-neutral-300 transition-colors hover:bg-neutral-800"
-          >
-            进入 Builder
-            <ArrowUpRight className="size-3.5" />
-          </Link>
+          <Button asChild variant="outline" size="sm" className="gap-1.5 font-normal text-neutral-300">
+            <Link to={`/agents/${agentId ?? ''}/builder`}>
+              进入 Builder
+              <ArrowUpRight className="size-3.5" />
+            </Link>
+          </Button>
         }
       />
 
@@ -206,30 +212,27 @@ function ToolCard({ agentId, tool }: { agentId: string; tool: ToolInfo }) {
       </CardHeader>
 
       <CardContent className="space-y-3">
-        <details className="rounded-lg border border-neutral-800 bg-neutral-950/40">
-          <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 text-[11px] text-neutral-500">
+        <Collapsible className="rounded-lg border border-neutral-800 bg-neutral-950/40">
+          <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-[11px] text-neutral-500 transition-colors hover:text-neutral-300">
             <Braces className="size-3.5" />
             JSON Schema
-          </summary>
-          <pre className="max-h-56 overflow-auto border-t border-neutral-800 p-3 font-mono text-[10px] leading-5 text-neutral-400">
-            {JSON.stringify(tool.args_schema, null, 2)}
-          </pre>
-        </details>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <pre className="max-h-56 overflow-auto border-t border-neutral-800 p-3 font-mono text-[10px] leading-5 text-neutral-400">
+              {JSON.stringify(tool.args_schema, null, 2)}
+            </pre>
+          </CollapsibleContent>
+        </Collapsible>
 
         <div className="space-y-1.5">
-          <label
-            htmlFor={`args-${tool.name}`}
-            className="text-xs font-medium text-neutral-400"
-          >
-            参数（JSON）
-          </label>
-          <textarea
+          <Label htmlFor={`args-${tool.name}`}>参数（JSON）</Label>
+          <Textarea
             id={`args-${tool.name}`}
             value={argsText}
             onChange={(event) => setArgsText(event.target.value)}
             rows={7}
             spellCheck={false}
-            className="w-full resize-y rounded-md border border-neutral-800 bg-neutral-950/60 px-3 py-2 font-mono text-[11px] leading-5 text-neutral-200 outline-none focus-visible:border-neutral-600 focus-visible:ring-2 focus-visible:ring-neutral-800"
+            className="min-h-0 resize-y px-3 py-2 font-mono text-[11px] leading-5 text-neutral-200"
           />
         </div>
 

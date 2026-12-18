@@ -15,7 +15,7 @@ import { getThread, type ThreadDetail } from '@/api/threads'
 import { ErrorState, LoadingState } from '@/components/feedback/AsyncState'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Badge } from '@/components/ui/badge'
-import { buttonVariants } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import {
   Card,
   CardContent,
@@ -138,15 +138,14 @@ export function RunDetailPage() {
         actions={
           <>
             {threadDetail ? (
-              <Link
-                to={`/agents/${threadDetail.thread.agent_id}/run?thread=${threadDetail.thread.id}`}
-                className={cn(
-                  buttonVariants({ variant: 'secondary', size: 'sm' }),
-                )}
-              >
-                <MessageCircle className="size-3.5" />
-                查看会话记录
-              </Link>
+              <Button asChild variant="secondary" size="sm">
+                <Link
+                  to={`/agents/${threadDetail.thread.agent_id}/run?thread=${threadDetail.thread.id}`}
+                >
+                  <MessageCircle className="size-3.5" />
+                  查看会话记录
+                </Link>
+              </Button>
             ) : null}
             <Badge variant={statusVariant(run.status)}>
               {run.status === 'running' ? (
@@ -155,15 +154,12 @@ export function RunDetailPage() {
               {statusLabels[run.status]}
             </Badge>
             {traceUrl ? (
-              <a
-                href={traceUrl}
-                target="_blank"
-                rel="noreferrer"
-                className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}
-              >
-                <ExternalLink className="size-3.5" />
-                打开 Trace
-              </a>
+              <Button asChild variant="outline" size="sm">
+                <a href={traceUrl} target="_blank" rel="noreferrer">
+                  <ExternalLink className="size-3.5" />
+                  打开 Trace
+                </a>
+              </Button>
             ) : (
               <span
                 className={cn(
@@ -232,18 +228,12 @@ export function RunDetailPage() {
                 <p className="font-mono text-[11px] leading-5 text-neutral-400">
                   trace {trace?.trace_id ?? '—'}
                 </p>
-                <a
-                  href={traceUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className={cn(
-                    buttonVariants({ variant: 'secondary', size: 'sm' }),
-                    'w-full',
-                  )}
-                >
-                  <ExternalLink className="size-3.5" />
-                  新窗口打开 Langfuse
-                </a>
+                <Button asChild variant="secondary" size="sm" className="w-full">
+                  <a href={traceUrl} target="_blank" rel="noreferrer">
+                    <ExternalLink className="size-3.5" />
+                    新窗口打开 Langfuse
+                  </a>
+                </Button>
               </>
             ) : (
               <p className="text-xs leading-5 text-neutral-500">

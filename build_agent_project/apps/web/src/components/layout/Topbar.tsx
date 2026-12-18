@@ -1,5 +1,6 @@
 import { CircleDot, Command, Moon, Sun } from 'lucide-react'
 import { useLocation } from 'react-router-dom'
+import { Button } from '@/components/ui/button'
 import { useTheme } from '@/hooks/useTheme'
 
 const sectionLabels: Record<string, string> = {
@@ -52,17 +53,19 @@ export function Topbar() {
         </span>
 
         {/* 主题切换按钮 */}
-        <button
+        <Button
+          variant="outline"
+          size="icon-sm"
           onClick={toggle}
           aria-label={theme === 'dark' ? '切换到亮色模式' : '切换到暗色模式'}
-          className="flex size-8 items-center justify-center rounded-md border border-neutral-800 text-neutral-400 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-neutral-200"
+          className="border-neutral-800 text-neutral-400 hover:border-neutral-700 hover:bg-neutral-800 hover:text-neutral-200"
         >
           {theme === 'dark' ? (
             <Sun className="size-4" />
           ) : (
             <Moon className="size-4" />
           )}
-        </button>
+        </Button>
 
         <span className="hidden items-center gap-1 rounded-md border border-neutral-800 px-2 py-1 text-[11px] text-neutral-500 md:inline-flex">
           <Command className="size-3" />K

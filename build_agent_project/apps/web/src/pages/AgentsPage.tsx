@@ -18,6 +18,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { formatDateTime } from '@/lib/format'
 
 const SLUG_PATTERN = /^[a-z0-9-]+$/
@@ -99,21 +100,26 @@ export function AgentsPage() {
           <span className="flex-1">
             已创建 Agent「{createdAgent.name}」。
           </span>
-          <Link
-            to={`/agents/${createdAgent.id}/builder`}
-            className="inline-flex items-center gap-1.5 rounded-md border border-emerald-800/60 px-2.5 py-1 text-emerald-200 transition-colors hover:bg-emerald-950/40"
+          <Button
+            asChild
+            variant="outline"
+            size="sm"
+            className="gap-1.5 border-emerald-800/60 text-emerald-200 hover:bg-emerald-950/40 hover:text-emerald-200"
           >
-            进入 Builder
-            <ChevronRight className="size-3.5" />
-          </Link>
-          <button
-            type="button"
+            <Link to={`/agents/${createdAgent.id}/builder`}>
+              进入 Builder
+              <ChevronRight className="size-3.5" />
+            </Link>
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-xs"
             onClick={() => setCreatedAgent(null)}
-            className="text-emerald-500/70 hover:text-emerald-300"
+            className="text-emerald-500/70 hover:bg-transparent hover:text-emerald-300"
             aria-label="关闭提示"
           >
             <X className="size-3.5" />
-          </button>
+          </Button>
         </div>
       ) : null}
 
@@ -192,23 +198,25 @@ export function AgentsPage() {
                     </div>
                     <div className="flex shrink-0 flex-col items-center gap-3">
                       <ChevronRight className="size-4 text-neutral-600 transition-colors group-hover:text-neutral-300" />
-                      <button
-                        type="button"
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
                         title="删除 Agent（含镜像/容器）"
+                        aria-label="删除 Agent（含镜像/容器）"
                         disabled={deletingId === agent.id}
                         onClick={(event) => {
                           event.preventDefault()
                           event.stopPropagation()
                           void handleDelete(agent)
                         }}
-                        className="rounded p-1 text-neutral-600 transition-colors hover:bg-red-950/40 hover:text-red-300 disabled:opacity-50"
+                        className="size-6 text-neutral-600 hover:bg-red-950/40 hover:text-red-300 disabled:opacity-50"
                       >
                         {deletingId === agent.id ? (
                           <Loader2 className="size-3.5 animate-spin" />
                         ) : (
                           <Trash2 className="size-3.5" />
                         )}
-                      </button>
+                      </Button>
                     </div>
                   </CardContent>
                 </Card>
@@ -271,12 +279,7 @@ function CreateAgentForm({ onCreated, onCancel }: CreateAgentFormProps) {
         <form className="space-y-3" onSubmit={handleSubmit}>
           <div className="flex flex-wrap items-end gap-3">
             <div className="min-w-56 flex-1 space-y-1.5">
-              <label
-                htmlFor="new-agent-name"
-                className="text-xs font-medium text-neutral-400"
-              >
-                Agent 名称
-              </label>
+              <Label htmlFor="new-agent-name">Agent 名称</Label>
               <Input
                 id="new-agent-name"
                 value={name}
@@ -289,12 +292,7 @@ function CreateAgentForm({ onCreated, onCancel }: CreateAgentFormProps) {
               />
             </div>
             <div className="min-w-48 flex-1 space-y-1.5">
-              <label
-                htmlFor="new-agent-slug"
-                className="text-xs font-medium text-neutral-400"
-              >
-                Slug（可选）
-              </label>
+              <Label htmlFor="new-agent-slug">Slug（可选）</Label>
               <Input
                 id="new-agent-slug"
                 value={slug}

@@ -70,6 +70,12 @@ def test_delivery_summary_contract() -> None:
     assert '"施工日志"' in builder
 
 
+def test_task_board_contract() -> None:
+    assert "任务表" in AGENTS
+    assert "platform_tasks.mjs" in AGENTS
+    assert (ASSETS / "tools" / "platform_tasks.mjs").is_file()
+
+
 def test_context_recovery_contract() -> None:
     assert "上下文恢复" in AGENTS
     assert "design.json" in AGENTS

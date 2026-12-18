@@ -1,5 +1,10 @@
+import {
+  cloneElement,
+  isValidElement,
+  type ComponentProps,
+  type ReactElement,
+} from 'react'
 import { cva, type VariantProps } from 'class-variance-authority'
-import type { ComponentProps } from 'react'
 import { cn } from '@/lib/utils'
 
 const buttonVariants = cva(
@@ -21,6 +26,7 @@ const buttonVariants = cva(
         lg: 'h-10 rounded-md px-6',
         icon: 'size-9',
         'icon-sm': 'size-8',
+        'icon-xs': 'size-6 rounded',
       },
     },
     defaultVariants: {
@@ -31,21 +37,33 @@ const buttonVariants = cva(
 )
 
 export type ButtonProps = ComponentProps<'button'> &
-  VariantProps<typeof buttonVariants>
+  VariantProps<typeof buttonVariants> & {
+    asChild?: boolean
+  }
 
 export function Button({
   className,
   variant,
   size,
   type = 'button',
+  asChild = false,
+  children,
   ...props
 }: ButtonProps) {
+  const classes = cn(buttonVariants({ variant, size }), className)
+
+  if (asChild && isValidElement(children)) {
+    const child = children as ReactElement<{ className?: string }>
+    return cloneElement(child, {
+      ...props,
+      className: cn(classes, child.props.className),
+    } as Record<string, unknown>)
+  }
+
   return (
-    <button
-      type={type}
-      className={cn(buttonVariants({ variant, size }), className)}
-      {...props}
-    />
+    <button type={type} className={classes} {...props}>
+      {children}
+    </button>
   )
 }
 

@@ -1,6 +1,8 @@
 import { useRef, type InputHTMLAttributes } from 'react'
 import { FolderOpen, Paperclip, X } from 'lucide-react'
 import type { PendingAttachment } from '@/api/attachments'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 
 interface AttachmentPickerProps {
@@ -50,30 +52,30 @@ export function AttachmentPicker({
   return (
     <div className={cn('space-y-1.5', className)}>
       <div className="flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
+        <Button
+          variant="outline"
           disabled={disabled}
           onClick={() => fileRef.current?.click()}
-          className="inline-flex items-center gap-1 rounded-md border border-neutral-800 px-2 py-1 text-[10px] text-neutral-400 transition-colors hover:border-neutral-700 hover:text-neutral-200 disabled:opacity-50"
+          className="h-6 gap-1 border-neutral-800 px-2 py-1 text-[10px] font-normal text-neutral-400 hover:border-neutral-700 hover:bg-transparent hover:text-neutral-200"
         >
           <Paperclip className="size-3" />
           文件
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          variant="outline"
           disabled={disabled}
           onClick={() => folderRef.current?.click()}
-          className="inline-flex items-center gap-1 rounded-md border border-neutral-800 px-2 py-1 text-[10px] text-neutral-400 transition-colors hover:border-neutral-700 hover:text-neutral-200 disabled:opacity-50"
+          className="h-6 gap-1 border-neutral-800 px-2 py-1 text-[10px] font-normal text-neutral-400 hover:border-neutral-700 hover:bg-transparent hover:text-neutral-200"
         >
           <FolderOpen className="size-3" />
           文件夹
-        </button>
+        </Button>
         {pending.length > 0 ? (
           <span className="text-[10px] text-neutral-600">
             {pending.length} 个 · {humanSize(total)}
           </span>
         ) : null}
-        <input
+        <Input
           ref={fileRef}
           type="file"
           multiple
@@ -83,7 +85,7 @@ export function AttachmentPicker({
             event.target.value = ''
           }}
         />
-        <input
+        <Input
           ref={folderRef}
           type="file"
           multiple
@@ -110,15 +112,16 @@ export function AttachmentPicker({
               <span className="shrink-0 text-neutral-600">
                 {humanSize(item.file.size)}
               </span>
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="icon-xs"
                 disabled={disabled}
                 onClick={() => remove(index)}
-                className="shrink-0 text-neutral-600 hover:text-red-300 disabled:opacity-50"
+                className="size-4 shrink-0 text-neutral-600 hover:bg-transparent hover:text-red-300"
                 aria-label={`移除 ${item.path}`}
               >
                 <X className="size-2.5" />
-              </button>
+              </Button>
             </span>
           ))}
         </div>

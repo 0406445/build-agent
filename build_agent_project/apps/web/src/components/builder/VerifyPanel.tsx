@@ -15,6 +15,13 @@ import type { RunStream } from '@/api/threads'
 import type { UserTestCase } from '@/components/builder/TestCasesDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Sheet,
+  SheetBody,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
 import { cn } from '@/lib/utils'
 
 interface CaseState extends UserTestCase {
@@ -223,148 +230,151 @@ export function VerifyPanel({ agentId, open, cases, onClose, onFix }: VerifyPane
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="flex-1 bg-black/50" onClick={onClose} />
-      <aside className="flex h-full w-full max-w-xl flex-col border-l border-neutral-800 bg-neutral-950 shadow-2xl">
-        <header className="flex shrink-0 items-center justify-between border-b border-neutral-800 px-4 py-3">
-          <div className="flex items-center gap-2">
-            <FlaskConical className="size-4 text-emerald-400" />
-            <h2 className="text-sm font-medium text-neutral-200">验收测试</h2>
-            {summary ? (
-              <Badge variant={summary.failed > 0 ? 'destructive' : 'success'}>
-                {summary.passed}/{summary.total} 通过
-                {summary.unknown > 0 ? ` · ${summary.unknown} 待判断` : ''}
-              </Badge>
-            ) : null}
-          </div>
-          <Button variant="ghost" size="sm" onClick={onClose}>
-            <X className="size-4" />
-          </Button>
-        </header>
-
-        <p className="border-b border-neutral-800 px-4 py-2 text-[10px] leading-4 text-neutral-500">
-          只按你确认的用例判定；没有期望的用例只记录过程，不判定通过。
-        </p>
-
-        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
-          {items.map((item) => (
-            <div
-              key={item.index}
-              className={cn(
-                'rounded-lg border bg-neutral-900/40',
-                item.status === 'failed'
-                  ? 'border-red-900/60'
-                  : item.status === 'passed'
-                    ? 'border-emerald-900/50'
-                    : 'border-neutral-800',
-              )}
-            >
-              <button
-                type="button"
-                className="flex w-full items-center gap-2 px-3 py-2 text-left"
-                onClick={() =>
-                  setExpanded((current) => (current === item.index ? null : item.index))
-                }
-              >
-                {item.status === 'passed' ? (
-                  <CheckCircle2 className="size-4 text-emerald-400" />
-                ) : item.status === 'failed' ? (
-                  <XCircle className="size-4 text-red-400" />
-                ) : item.status === 'running' ? (
-                  <Loader2 className="size-4 animate-spin text-amber-400" />
-                ) : (
-                  <Circle className="size-4 text-neutral-600" />
-                )}
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[11px] text-neutral-200">
-                    {item.scenario}
-                  </span>
-                  <span className="block truncate text-[10px] text-neutral-500">
-                    {item.input}
-                  </span>
-                </span>
-                {statusBadge(item.status)}
-                <ChevronDown
-                  className={cn(
-                    'size-3.5 text-neutral-500 transition-transform',
-                    expanded === item.index && 'rotate-180',
-                  )}
-                />
-              </button>
-
-              {expanded === item.index ? (
-                <div className="space-y-2 border-t border-neutral-800 px-3 py-2 text-[10px] leading-5 text-neutral-400">
-                  <p>
-                    <span className="text-neutral-600">期望：</span>
-                    {item.expect.tools.length ? `工具 ${item.expect.tools.join(', ')}；` : ''}
-                    {item.expect.contains.length
-                      ? `包含 ${item.expect.contains.join(', ')}；`
-                      : ''}
-                    {item.expect.status ? `状态 ${item.expect.status}` : '未填写'}
-                  </p>
-                  {item.reasons.length > 0 ? (
-                    <p className="text-red-300">{item.reasons.join('；')}</p>
-                  ) : null}
-                  {item.tools.length > 0 ? (
-                    <p>
-                      <span className="text-neutral-600">实际工具：</span>
-                      {item.tools.join(', ')}
-                    </p>
-                  ) : null}
-                  {item.nodes.length > 0 ? (
-                    <p>
-                      <span className="text-neutral-600">节点：</span>
-                      {item.nodes.join(' → ')}
-                    </p>
-                  ) : null}
-                  {item.reply ? (
-                    <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-neutral-950 p-2 font-mono text-[10px] text-neutral-300">
-                      {item.reply}
-                    </pre>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-          ))}
-
-          {error ? <p className="text-[11px] text-red-400">{error}</p> : null}
-          {running ? (
-            <p className="flex items-center gap-1.5 text-[11px] text-neutral-500">
-              <Loader2 className="size-3 animate-spin" />
-              正在逐条运行…
-            </p>
-          ) : null}
-          {done && summary?.runId ? (
-            <p className="text-[10px] text-neutral-600">记录 ID：{summary.runId}</p>
+    <Sheet
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose()
+      }}
+      className="max-w-xl"
+    >
+      <SheetHeader>
+        <div className="flex items-center gap-2">
+          <FlaskConical className="size-4 text-emerald-400" />
+          <SheetTitle>验收测试</SheetTitle>
+          {summary ? (
+            <Badge variant={summary.failed > 0 ? 'destructive' : 'success'}>
+              {summary.passed}/{summary.total} 通过
+              {summary.unknown > 0 ? ` · ${summary.unknown} 待判断` : ''}
+            </Badge>
           ) : null}
         </div>
+        <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="关闭">
+          <X className="size-4" />
+        </Button>
+      </SheetHeader>
 
-        <footer className="flex items-center justify-between border-t border-neutral-800 px-4 py-3">
-          <span className="text-[10px] text-neutral-600">{items.length} 条用例</span>
-          <div className="flex gap-2">
+      <p className="border-b border-neutral-800 px-4 py-2 text-[10px] leading-4 text-neutral-500">
+        只按你确认的用例判定；没有期望的用例只记录过程，不判定通过。
+      </p>
+
+      <SheetBody className="space-y-2 p-4">
+        {items.map((item) => (
+          <div
+            key={item.index}
+            className={cn(
+              'rounded-lg border bg-neutral-900/40',
+              item.status === 'failed'
+                ? 'border-red-900/60'
+                : item.status === 'passed'
+                  ? 'border-emerald-900/50'
+                  : 'border-neutral-800',
+            )}
+          >
             <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void start(items)}
-              disabled={running}
+              variant="ghost"
+              className="h-auto w-full justify-start gap-2 whitespace-normal rounded-lg px-3 py-2 text-left font-normal hover:bg-transparent"
+              onClick={() =>
+                setExpanded((current) => (current === item.index ? null : item.index))
+              }
             >
-              <RefreshCw className="size-3.5" />
-              重新运行
+              {item.status === 'passed' ? (
+                <CheckCircle2 className="size-4 text-emerald-400" />
+              ) : item.status === 'failed' ? (
+                <XCircle className="size-4 text-red-400" />
+              ) : item.status === 'running' ? (
+                <Loader2 className="size-4 animate-spin text-amber-400" />
+              ) : (
+                <Circle className="size-4 text-neutral-600" />
+              )}
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[11px] text-neutral-200">
+                  {item.scenario}
+                </span>
+                <span className="block truncate text-[10px] text-neutral-500">
+                  {item.input}
+                </span>
+              </span>
+              {statusBadge(item.status)}
+              <ChevronDown
+                className={cn(
+                  'size-3.5 text-neutral-500 transition-transform',
+                  expanded === item.index && 'rotate-180',
+                )}
+              />
             </Button>
-            <Button
-              size="sm"
-              variant={done && (summary?.failed ?? 0) > 0 ? 'default' : 'outline'}
-              disabled={!done}
-              onClick={() => onFix(buildReport())}
-            >
-              让 Builder 修
-            </Button>
-            <Button size="sm" onClick={onClose}>
-              关闭
-            </Button>
+
+            {expanded === item.index ? (
+              <div className="space-y-2 border-t border-neutral-800 px-3 py-2 text-[10px] leading-5 text-neutral-400">
+                <p>
+                  <span className="text-neutral-600">期望：</span>
+                  {item.expect.tools.length ? `工具 ${item.expect.tools.join(', ')}；` : ''}
+                  {item.expect.contains.length
+                    ? `包含 ${item.expect.contains.join(', ')}；`
+                    : ''}
+                  {item.expect.status ? `状态 ${item.expect.status}` : '未填写'}
+                </p>
+                {item.reasons.length > 0 ? (
+                  <p className="text-red-300">{item.reasons.join('；')}</p>
+                ) : null}
+                {item.tools.length > 0 ? (
+                  <p>
+                    <span className="text-neutral-600">实际工具：</span>
+                    {item.tools.join(', ')}
+                  </p>
+                ) : null}
+                {item.nodes.length > 0 ? (
+                  <p>
+                    <span className="text-neutral-600">节点：</span>
+                    {item.nodes.join(' → ')}
+                  </p>
+                ) : null}
+                {item.reply ? (
+                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-neutral-950 p-2 font-mono text-[10px] text-neutral-300">
+                    {item.reply}
+                  </pre>
+                ) : null}
+              </div>
+            ) : null}
           </div>
-        </footer>
-      </aside>
-    </div>
+        ))}
+
+        {error ? <p className="text-[11px] text-red-400">{error}</p> : null}
+        {running ? (
+          <p className="flex items-center gap-1.5 text-[11px] text-neutral-500">
+            <Loader2 className="size-3 animate-spin" />
+            正在逐条运行…
+          </p>
+        ) : null}
+        {done && summary?.runId ? (
+          <p className="text-[10px] text-neutral-600">记录 ID：{summary.runId}</p>
+        ) : null}
+      </SheetBody>
+
+      <SheetFooter className="py-3">
+        <span>{items.length} 条用例</span>
+        <div className="flex gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void start(items)}
+            disabled={running}
+          >
+            <RefreshCw className="size-3.5" />
+            重新运行
+          </Button>
+          <Button
+            size="sm"
+            variant={done && (summary?.failed ?? 0) > 0 ? 'default' : 'outline'}
+            disabled={!done}
+            onClick={() => onFix(buildReport())}
+          >
+            让 Builder 修
+          </Button>
+          <Button size="sm" onClick={onClose}>
+            关闭
+          </Button>
+        </div>
+      </SheetFooter>
+    </Sheet>
   )
 }

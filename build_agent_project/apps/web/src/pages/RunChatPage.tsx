@@ -48,6 +48,15 @@ import { AgentIdentity } from '@/components/layout/AgentIdentity'
 import { AgentTabs } from '@/components/layout/AgentTabs'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
+import { Label } from '@/components/ui/label'
+import { Select } from '@/components/ui/select'
+import { Textarea } from '@/components/ui/textarea'
 import { formatDateTime, formatMessageTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -780,7 +789,7 @@ export function RunChatPage() {
         <div className="flex min-h-0 flex-col">
           <div className="flex shrink-0 items-center gap-2 border-b border-neutral-800 px-4 py-2 xl:hidden">
             <History className="size-3.5 shrink-0 text-neutral-500" />
-            <select
+            <Select
               value={thread?.id ?? ''}
               onChange={(event) => {
                 const next = threads.find((item) => item.id === event.target.value)
@@ -788,7 +797,7 @@ export function RunChatPage() {
               }}
               disabled={threads.length === 0}
               aria-label="选择历史会话"
-              className="min-w-0 flex-1 rounded-md border border-neutral-800 bg-neutral-900 px-2 py-1.5 text-xs text-neutral-200 outline-none focus:border-neutral-700"
+              className="h-8 min-w-0 flex-1 bg-neutral-900 px-2 py-1.5 text-xs text-neutral-200 focus-visible:border-neutral-700 focus-visible:ring-0"
             >
               {threads.length === 0 ? (
                 <option value="">暂无会话</option>
@@ -799,7 +808,7 @@ export function RunChatPage() {
                   </option>
                 ))
               )}
-            </select>
+            </Select>
             <Button
               variant="outline"
               size="sm"
@@ -848,12 +857,11 @@ export function RunChatPage() {
                   >
                     重试
                   </Button>
-                  <Link
-                    to={`/agents/${agentId ?? ''}/versions`}
-                    className="inline-flex items-center rounded-md border border-neutral-700 px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800"
-                  >
-                    去版本页发布
-                  </Link>
+                  <Button asChild variant="outline" size="sm">
+                    <Link to={`/agents/${agentId ?? ''}/versions`}>
+                      去版本页发布
+                    </Link>
+                  </Button>
                 </div>
               </div>
             ) : threadLoading || historyLoading ? (
@@ -980,7 +988,7 @@ export function RunChatPage() {
                   disabled={!thread || running || uploading}
                   className="px-1 pb-1"
                 />
-                <textarea
+                <Textarea
                   value={draft}
                   onChange={(event) => setDraft(event.target.value)}
                   onKeyDown={handleKeyDown}
@@ -991,7 +999,7 @@ export function RunChatPage() {
                       ? '请先批准或拒绝上面的审批卡…'
                       : '输入消息，与已发布的 Agent 对话…'
                   }
-                  className="w-full resize-none bg-transparent px-2 py-1.5 text-sm text-neutral-100 outline-none placeholder:text-neutral-600 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="min-h-0 resize-none border-0 bg-transparent px-2 py-1.5 text-sm text-neutral-100 shadow-none placeholder:text-neutral-600 focus-visible:border-transparent focus-visible:ring-0 disabled:cursor-not-allowed disabled:opacity-50"
                   aria-label="运行消息"
                 />
                 <div className="mt-1 flex items-center justify-between px-1">
@@ -1115,21 +1123,20 @@ function SessionList({
       </div>
       {!loading && threads.length > 0 ? (
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-neutral-800/70 px-3 py-1.5">
-          <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-neutral-500 hover:text-neutral-300">
-            <input
-              type="checkbox"
+          <Label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-normal text-neutral-500 hover:text-neutral-300">
+            <Checkbox
               checked={allSelected}
               onChange={onToggleSelectAll}
-              className="size-3.5 accent-neutral-400"
+              className="size-3.5"
             />
             全选
-          </label>
+          </Label>
           {selectedIds.length > 0 ? (
-            <button
-              type="button"
+            <Button
+              variant="outline"
               onClick={onDeleteSelected}
               disabled={deleting}
-              className="inline-flex items-center gap-1 rounded-md border border-red-900/50 px-2 py-1 text-[11px] text-red-300 transition-colors hover:bg-red-950/30 disabled:cursor-not-allowed disabled:opacity-50"
+              className="h-auto gap-1 border-red-900/50 px-2 py-1 text-[11px] font-normal text-red-300 hover:bg-red-950/30 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {deleting ? (
                 <Loader2 className="size-3 animate-spin" />
@@ -1137,7 +1144,7 @@ function SessionList({
                 <Trash2 className="size-3" />
               )}
               删除 ({selectedIds.length})
-            </button>
+            </Button>
           ) : (
             <span className="text-[10px] text-neutral-600">勾选可批量删除</span>
           )}
@@ -1164,27 +1171,28 @@ function SessionList({
                   : 'border-transparent hover:border-neutral-800 hover:bg-neutral-900',
               )}
             >
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={selectedIds.includes(item.id)}
                 onChange={() => onToggleSelect(item.id)}
                 aria-label={`选择会话 ${threadLabel(item)}`}
-                className="mt-0.5 size-3.5 shrink-0 cursor-pointer accent-neutral-400"
+                className="mt-0.5 shrink-0"
               />
-              <button
-                type="button"
+              <Button
+                variant="ghost"
                 onClick={() => onSelect(item)}
                 title={threadLabel(item)}
-                className="min-w-0 flex-1 text-left"
+                className="h-auto min-w-0 flex-1 justify-start whitespace-normal rounded-md px-0 py-0 text-left font-normal hover:bg-transparent"
               >
-                <p className="truncate text-xs font-medium text-neutral-200">
-                  {threadLabel(item)}
-                </p>
-                <p className="mt-1 flex items-center justify-between gap-2 font-mono text-[10px] text-neutral-600">
-                  <span>{formatDateTime(item.created_at)}</span>
-                  <span>{item.id.slice(0, 8)}</span>
-                </p>
-              </button>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-xs font-medium text-neutral-200">
+                    {threadLabel(item)}
+                  </span>
+                  <span className="mt-1 flex items-center justify-between gap-2 font-mono text-[10px] text-neutral-600">
+                    <span>{formatDateTime(item.created_at)}</span>
+                    <span>{item.id.slice(0, 8)}</span>
+                  </span>
+                </span>
+              </Button>
             </div>
           ))
         )}
@@ -1284,7 +1292,6 @@ function groupMessageRuns(messages: ChatMessage[]): MessageRun[] {
 }
 
 function ToolMessageGroup({ messages }: { messages: ChatMessage[] }) {
-  const [open, setOpen] = useState(false)
   const isSingle = messages.length === 1
   const names = messages.map((message) => message.toolName ?? 'tool')
   const uniqueNames = unique(names)
@@ -1294,13 +1301,8 @@ function ToolMessageGroup({ messages }: { messages: ChatMessage[] }) {
   const firstTime = messages[0]?.createdAt
 
   return (
-    <div className="mx-auto max-w-3xl overflow-hidden rounded-lg border border-neutral-800/80 bg-neutral-900/40">
-      <button
-        type="button"
-        onClick={() => setOpen((value) => !value)}
-        aria-expanded={open}
-        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11px] text-neutral-400 transition-colors hover:bg-neutral-900 hover:text-neutral-300"
-      >
+    <Collapsible className="mx-auto max-w-3xl overflow-hidden rounded-lg border border-neutral-800/80 bg-neutral-900/40">
+      <CollapsibleTrigger className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11px] text-neutral-400 transition-colors hover:bg-neutral-900 hover:text-neutral-300">
         <Wrench className="size-3 shrink-0 text-neutral-500" />
         <span className="shrink-0 font-medium text-neutral-300">
           {isSingle ? names[0] : `工具调用 · ${messages.length}`}
@@ -1313,31 +1315,25 @@ function ToolMessageGroup({ messages }: { messages: ChatMessage[] }) {
             {formatMessageTime(firstTime)}
           </span>
         ) : null}
-        <ChevronRight
-          className={`size-3.5 shrink-0 text-neutral-600 transition-transform ${
-            open ? 'rotate-90' : ''
-          }`}
-        />
-      </button>
-      {open ? (
-        <div className="space-y-1.5 border-t border-neutral-800/80 p-2">
-          {messages.map((message) => (
-            <div
-              key={message.id}
-              className="rounded-md bg-neutral-950/60 px-2.5 py-2"
-            >
-              <div className="flex items-center gap-1.5 text-[10px] font-medium text-amber-300/80">
-                <Wrench className="size-3" />
-                {message.toolName ?? 'tool'}
-              </div>
-              <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-5 text-neutral-400">
-                {message.content || '（无参数）'}
-              </pre>
+        <ChevronRight className="size-3.5 shrink-0 text-neutral-600 transition-transform data-[state=open]:rotate-90" />
+      </CollapsibleTrigger>
+      <CollapsibleContent className="space-y-1.5 border-t border-neutral-800/80 p-2">
+        {messages.map((message) => (
+          <div
+            key={message.id}
+            className="rounded-md bg-neutral-950/60 px-2.5 py-2"
+          >
+            <div className="flex items-center gap-1.5 text-[10px] font-medium text-amber-300/80">
+              <Wrench className="size-3" />
+              {message.toolName ?? 'tool'}
             </div>
-          ))}
-        </div>
-      ) : null}
-    </div>
+            <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-5 text-neutral-400">
+              {message.content || '（无参数）'}
+            </pre>
+          </div>
+        ))}
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 

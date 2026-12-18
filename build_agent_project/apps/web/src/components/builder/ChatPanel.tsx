@@ -4,11 +4,16 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from 'react'
 import {
   AlertTriangle,
   Bot,
+  Check,
+  ChevronDown,
   ChevronRight,
+  Copy,
+  GitBranch,
   History,
   MessageSquare,
   Paperclip,
@@ -17,17 +22,20 @@ import {
   Send,
   Square,
   Trash2,
+  Undo2,
   User,
   Wrench,
 } from 'lucide-react'
 import type { BuilderMessage } from '@shared/types'
 import {
+  branchSessionFromMessage,
   BuilderRequestError,
   cancelBuilder,
   createSession,
   deleteBuilderSessions,
   getSessionDetail,
   listSessions,
+  revertMessageCode,
   streamBuilderMessage,
   type BuilderDoneData,
   type BuilderSelfTestData,
@@ -44,6 +52,12 @@ import { AttachmentPicker } from '@/components/chat/AttachmentPicker'
 import { MarkdownContent } from '@/components/chat/MarkdownContent'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
+import { Textarea } from '@/components/ui/textarea'
 import { formatDateTime, formatMessageTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -95,8 +109,33 @@ export function ChatPanel({
   const [deletingSession, setDeletingSession] = useState(false)
   const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([])
   const [uploading, setUploading] = useState(false)
+  const [revertingId, setRevertingId] = useState<string | null>(null)
+  const [branchingId, setBranchingId] = useState<string | null>(null)
+  const [sessionsOpen, setSessionsOpen] = useState(false)
 
   const listRef = useRef<HTMLDivElement | null>(null)
+  const sessionMenuRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!sessionsOpen) return
+    function handlePointerDown(event: MouseEvent) {
+      if (
+        sessionMenuRef.current &&
+        !sessionMenuRef.current.contains(event.target as Node)
+      ) {
+        setSessionsOpen(false)
+      }
+    }
+    function handleKey(event: globalThis.KeyboardEvent) {
+      if (event.key === 'Escape') setSessionsOpen(false)
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('keydown', handleKey)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('keydown', handleKey)
+    }
+  }, [sessionsOpen])
 
   useEffect(() => {
     if (!agentId || !store) return
@@ -191,6 +230,24 @@ export function ChatPanel({
           store.set({ assistantId: messageId })
           ensureAssistant(messageId)
         }
+        const userId =
+          data && typeof data.user_message_id === 'string'
+            ? data.user_message_id
+            : null
+        if (userId) {
+          // 把本地临时用户消息 id 换成后端持久化 id，后续可按消息分支/定位
+          store.updateMessages((prev) => {
+            for (let index = prev.length - 1; index >= 0; index -= 1) {
+              const item = prev[index]
+              if (item.role === 'user' && item.id.startsWith('local-')) {
+                const next = [...prev]
+                next[index] = { ...item, id: userId }
+                return next
+              }
+            }
+            return prev
+          })
+        }
         return true
       }
       case 'text': {
@@ -263,6 +320,15 @@ export function ChatPanel({
         const diff = parseDraftDiff(data?.diff)
         store.set({ lastDiff: diff })
         if (data?.error) store.set({ streamError: data.error })
+        const currentAssistantId = store.getSnapshot().assistantId
+        if (currentAssistantId && data?.code_changed) {
+          store.updateMessages((prev) =>
+            updateMessage(prev, currentAssistantId, (message) => ({
+              ...message,
+              codeChanged: true,
+            })),
+          )
+        }
         markAssistantDone()
         if (data?.external_session_id) {
           const current = store.getSnapshot().session
@@ -389,6 +455,7 @@ export function ChatPanel({
         ? sessionTitle(session)
         : `选中的 ${sessionIds.length} 个会话`
     if (!window.confirm(`确定删除${title}吗？此操作不可恢复。`)) return
+    setSessionsOpen(false)
     setDeletingSession(true)
     try {
       const snapshot = store.getSnapshot()
@@ -531,6 +598,54 @@ export function ChatPanel({
     }
   }
 
+  async function handleRevertCode(message: ChatMessage) {
+    if (!store || !session || revertingId || sending) return
+    if (!window.confirm('撤回这条消息产生的代码改动？')) return
+    setRevertingId(message.id)
+    store.set({ streamError: null, notice: null })
+    try {
+      const diff = await revertMessageCode(session.id, message.id)
+      store.updateMessages((prev) =>
+        updateMessage(prev, message.id, (item) => ({
+          ...item,
+          codeChanged: false,
+        })),
+      )
+      store.set({ lastDiff: diff, notice: '已撤回这条消息的代码改动' })
+      onDraftChanged(diff)
+    } catch (err: unknown) {
+      store.set({ streamError: builderErrorMessage(err) })
+    } finally {
+      setRevertingId(null)
+    }
+  }
+
+  async function handleBranchFromMessage(message: ChatMessage) {
+    if (!store || !session || branchingId || sending) return
+    setBranchingId(message.id)
+    store.set({ streamError: null, notice: null })
+    try {
+      const detail = await branchSessionFromMessage(session.id, message.id)
+      setSessions((prev) => [detail.session, ...prev])
+      store.set({
+        session: detail.session,
+        loading: false,
+        loaded: true,
+        error: null,
+        messages: mapHistory(detail.messages),
+        streamError: null,
+        notice: '已从这条消息创建新对话',
+        assistantId: null,
+        lastDiff: null,
+        lastSelfTest: null,
+      })
+    } catch (err: unknown) {
+      store.set({ streamError: builderErrorMessage(err) })
+    } finally {
+      setBranchingId(null)
+    }
+  }
+
   useEffect(() => {
     if (!injectedMessage || !session) return
     if (lastInjectedRef.current === injectedMessage.id) return
@@ -560,42 +675,138 @@ export function ChatPanel({
           <MessageSquare className="size-4 text-neutral-400" />
           <h2 className="text-sm font-medium text-neutral-200">Chat</h2>
         </div>
-        <Badge variant={session ? 'success' : 'secondary'}>
-          {sessionLoading
-            ? '连接中'
-            : session
-              ? 'OpenCode 会话'
-              : '未连接'}
-        </Badge>
+        <div className="flex items-center gap-2">
+          {sending ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void stopGeneration()}
+              disabled={stopping}
+              title="停止当前 Builder 运行"
+            >
+              {stopping ? (
+                <RotateCw className="size-3 animate-spin" />
+              ) : (
+                <Square className="size-3 fill-current" />
+              )}
+              {stopping ? '停止中…' : '停止'}
+            </Button>
+          ) : null}
+          <Badge variant={session ? 'success' : 'secondary'}>
+            {sessionLoading
+              ? '连接中'
+              : session
+                ? 'OpenCode 会话'
+                : '未连接'}
+          </Badge>
+        </div>
       </div>
 
       <div className="flex shrink-0 items-center gap-2 border-b border-neutral-800 bg-neutral-950/30 px-3 py-2">
         <History className="size-3.5 shrink-0 text-neutral-500" />
-        <select
-          value={session?.id ?? ''}
-          onChange={(event) => {
-            const next = sessions.find(
-              (item) => item.id === event.target.value,
-            )
-            if (next) void openSession(next)
-          }}
-          disabled={sessionsLoading || sessions.length === 0 || sending || creatingSession}
-          aria-label="选择 Builder 会话"
-          title={session ? sessionTitle(session) : '选择会话'}
-          className="min-w-0 flex-1 rounded-md border border-neutral-800 bg-neutral-900 px-2 py-1.5 text-xs text-neutral-200 outline-none focus:border-neutral-700 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {sessions.length === 0 ? (
-            <option value="">
-              {sessionsLoading ? '正在加载会话…' : '暂无会话'}
-            </option>
-          ) : (
-            sessions.map((item) => (
-              <option key={item.id} value={item.id}>
-                {sessionTitle(item)} · {formatDateTime(item.created_at)}
-              </option>
-            ))
-          )}
-        </select>
+        <div ref={sessionMenuRef} className="relative min-w-0 flex-1">
+          <Button
+            variant="outline"
+            onClick={() => setSessionsOpen((value) => !value)}
+            disabled={
+              sessionsLoading ||
+              sessions.length === 0 ||
+              sending ||
+              creatingSession
+            }
+            aria-label="选择 Builder 会话"
+            aria-haspopup="listbox"
+            aria-expanded={sessionsOpen}
+            title={session ? sessionTitle(session) : '选择会话'}
+            className={cn(
+              'h-8 w-full min-w-0 justify-between gap-2 border-neutral-800 bg-neutral-900 px-2.5 text-left text-xs font-normal text-neutral-200 hover:border-neutral-700 hover:bg-neutral-900 focus-visible:ring-offset-0 disabled:cursor-not-allowed disabled:opacity-60',
+              sessionsOpen && 'border-neutral-600',
+            )}
+          >
+            <span className="min-w-0 flex-1 truncate">
+              {session
+                ? sessionTitle(session)
+                : sessions.length === 0
+                  ? sessionsLoading
+                    ? '正在加载会话…'
+                    : '暂无会话'
+                  : '选择会话'}
+            </span>
+            <ChevronDown
+              className={cn(
+                'size-3.5 shrink-0 text-neutral-500 transition-transform',
+                sessionsOpen && 'rotate-180',
+              )}
+            />
+          </Button>
+
+          {sessionsOpen ? (
+            <div
+              role="listbox"
+              aria-label="会话列表"
+              className="absolute left-0 right-0 top-full z-30 mt-1 max-h-80 overflow-y-auto rounded-lg border border-neutral-800 bg-neutral-950 p-1 shadow-xl shadow-black/30"
+            >
+              {sessions.map((item) => {
+                const selected = item.id === session?.id
+                return (
+                  <div
+                    key={item.id}
+                    role="option"
+                    aria-selected={selected}
+                    className={cn(
+                      'group flex items-center gap-1 rounded-md transition-colors',
+                      selected
+                        ? 'bg-neutral-900 text-neutral-100'
+                        : 'text-neutral-300 hover:bg-neutral-900/70',
+                    )}
+                  >
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        setSessionsOpen(false)
+                        void openSession(item)
+                      }}
+                      className="h-auto min-w-0 flex-1 justify-start gap-2 whitespace-normal rounded-md px-2 py-1.5 text-left font-normal hover:bg-transparent"
+                    >
+                      <Check
+                        className={cn(
+                          'size-3.5 shrink-0 text-emerald-400',
+                          !selected && 'opacity-0',
+                        )}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs">
+                          {sessionTitle(item)}
+                        </span>
+                        <span className="mt-0.5 block text-[10px] text-neutral-500">
+                          {formatDateTime(item.created_at)}
+                        </span>
+                      </span>
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        void handleDeleteSession([item.id])
+                      }}
+                      disabled={deletingSession || sending}
+                      aria-label="删除对话"
+                      title="删除对话"
+                      className="mr-1 size-7 shrink-0 text-neutral-500 hover:bg-red-950/40 hover:text-red-300 focus-visible:bg-red-950/40 focus-visible:text-red-300 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      {deletingSession && selected ? (
+                        <RotateCw className="size-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="size-3.5" />
+                      )}
+                    </Button>
+                  </div>
+                )
+              })}
+            </div>
+          ) : null}
+        </div>
         <Button
           variant="outline"
           size="sm"
@@ -610,23 +821,6 @@ export function ChatPanel({
           )}
           新会话
         </Button>
-        {session ? (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void handleDeleteSession([session.id])}
-            disabled={deletingSession || sending}
-            aria-label="删除当前会话"
-            title="删除当前会话"
-            className="px-2 text-red-300 hover:border-red-900/70 hover:text-red-200"
-          >
-            {deletingSession ? (
-              <RotateCw className="size-3.5 animate-spin" />
-            ) : (
-              <Trash2 className="size-3.5" />
-            )}
-          </Button>
-        ) : null}
       </div>
 
       {session?.progress ? (
@@ -693,7 +887,15 @@ export function ChatPanel({
           </div>
         ) : (
           messages.map((message) => (
-            <MessageItem key={message.id} message={message} />
+            <MessageItem
+              key={message.id}
+              message={message}
+              disabled={sending}
+              reverting={revertingId === message.id}
+              branching={branchingId === message.id}
+              onRevertCode={() => void handleRevertCode(message)}
+              onBranch={() => void handleBranchFromMessage(message)}
+            />
           ))
         )}
 
@@ -719,14 +921,14 @@ export function ChatPanel({
 
       <form className="border-t border-neutral-800 p-3" onSubmit={handleSubmit}>
         <div className="rounded-lg border border-neutral-800 bg-neutral-950/70 p-2 focus-within:border-neutral-700">
-          <textarea
+          <Textarea
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={handleKeyDown}
             rows={3}
             disabled={!session || sending || uploading}
             placeholder="描述需求，或要求 Builder 修改代码…"
-            className="w-full resize-none bg-transparent px-1 py-1 text-sm text-neutral-100 outline-none placeholder:text-neutral-600 disabled:cursor-not-allowed disabled:opacity-50"
+            className="min-h-0 resize-none border-0 bg-transparent px-1 py-1 text-sm text-neutral-100 shadow-none placeholder:text-neutral-600 focus-visible:border-transparent focus-visible:ring-0 disabled:cursor-not-allowed disabled:opacity-50"
             aria-label="Builder 消息"
           />
           <AttachmentPicker
@@ -770,7 +972,21 @@ export function ChatPanel({
   )
 }
 
-function MessageItem({ message }: { message: ChatMessage }) {
+function MessageItem({
+  message,
+  disabled,
+  reverting,
+  branching,
+  onRevertCode,
+  onBranch,
+}: {
+  message: ChatMessage
+  disabled?: boolean
+  reverting?: boolean
+  branching?: boolean
+  onRevertCode?: () => void
+  onBranch?: () => void
+}) {
   if (message.role === 'tool') {
     return (
       <div className="rounded-lg border border-neutral-800 bg-neutral-950/60 px-3 py-2.5">
@@ -786,6 +1002,18 @@ function MessageItem({ message }: { message: ChatMessage }) {
   }
 
   const isUser = message.role === 'user'
+  const [copied, setCopied] = useState(false)
+
+  async function handleCopy() {
+    if (!message.content) return
+    const ok = await copyText(message.content)
+    if (!ok) return
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1500)
+  }
+
+  const showActions = !message.streaming && !message.id.startsWith('local-')
+  const canRevert = !isUser && Boolean(message.codeChanged) && Boolean(onRevertCode)
 
   return (
     <div className={cn('flex gap-2.5', isUser && 'flex-row-reverse')}>
@@ -849,6 +1077,14 @@ function MessageItem({ message }: { message: ChatMessage }) {
           </div>
         ) : null}
 
+        {!isUser && message.tools && message.tools.length > 0 ? (
+          <ToolGroup
+            messageId={message.id}
+            tools={message.tools}
+            streaming={message.streaming}
+          />
+        ) : null}
+
         {message.content ? (
           isUser ? (
             <p className="whitespace-pre-wrap break-words">{message.content}</p>
@@ -863,14 +1099,6 @@ function MessageItem({ message }: { message: ChatMessage }) {
         ) : (
           <p className="text-neutral-600">（无文本输出）</p>
         )}
-
-        {message.tools && message.tools.length > 0 ? (
-          <ToolGroup
-            messageId={message.id}
-            tools={message.tools}
-            streaming={message.streaming}
-          />
-        ) : null}
 
         {message.usage ? (
           <p className="mt-1.5 border-t border-neutral-800 pt-1.5 font-mono text-[10px] text-neutral-600">
@@ -887,8 +1115,90 @@ function MessageItem({ message }: { message: ChatMessage }) {
         {message.streaming && message.content ? (
           <span className="ml-1 inline-block h-3 w-1.5 animate-pulse bg-neutral-400 align-middle" />
         ) : null}
+
+        {showActions && message.content ? (
+          <div
+            className={cn(
+              'mt-2 flex items-center gap-0.5',
+              isUser ? 'justify-end' : 'justify-start',
+            )}
+          >
+            <ActionIconButton
+              title={copied ? '已复制' : '复制消息'}
+              onClick={() => void handleCopy()}
+              tone={isUser ? 'light' : 'dark'}
+            >
+              {copied ? (
+                <Check className="size-3.5" />
+              ) : (
+                <Copy className="size-3.5" />
+              )}
+            </ActionIconButton>
+            {canRevert ? (
+              <ActionIconButton
+                title="撤回这条消息产生的代码改动"
+                onClick={onRevertCode}
+                disabled={Boolean(disabled || reverting)}
+                tone="dark"
+              >
+                {reverting ? (
+                  <RotateCw className="size-3.5 animate-spin" />
+                ) : (
+                  <Undo2 className="size-3.5" />
+                )}
+              </ActionIconButton>
+            ) : null}
+            {onBranch ? (
+              <ActionIconButton
+                title="从这条消息创建新对话"
+                onClick={onBranch}
+                disabled={Boolean(disabled || branching)}
+                tone={isUser ? 'light' : 'dark'}
+              >
+                {branching ? (
+                  <RotateCw className="size-3.5 animate-spin" />
+                ) : (
+                  <GitBranch className="size-3.5" />
+                )}
+              </ActionIconButton>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </div>
+  )
+}
+
+function ActionIconButton({
+  title,
+  onClick,
+  disabled,
+  tone,
+  children,
+}: {
+  title: string
+  onClick?: () => void
+  disabled?: boolean
+  tone: 'light' | 'dark'
+  children: ReactNode
+}) {
+  return (
+    <Button
+      variant="ghost"
+      size="icon-xs"
+      onClick={onClick}
+      disabled={disabled}
+      title={title}
+      aria-label={title}
+      className={cn(
+        'size-6 rounded transition-colors disabled:opacity-40',
+        tone === 'light'
+          ? 'text-neutral-500 hover:bg-neutral-300 hover:text-neutral-800'
+          : 'text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200',
+      )}
+    >
+      {children}
+    </Button>
   )
 }
 
@@ -908,13 +1218,24 @@ function ToolGroup({
   const failed = tools.filter(
     (tool) => tool.status === 'failed' || tool.status === 'error',
   ).length
+  const summary = summarizeTools(tools)
+  const parts: string[] = []
+  if (summary.files.length > 0) {
+    parts.push(`已编辑 ${summary.files.length} 个文件`)
+  }
+  if (summary.commands > 0) {
+    parts.push(`已运行 ${summary.commands} 条命令`)
+  }
+  if (parts.length === 0) {
+    parts.push(`调用 ${tools.length} 次工具`)
+  }
+  const summaryText = parts.join(' · ')
 
   return (
-    <details className="group mt-1.5 rounded-md border border-neutral-800 bg-neutral-950/50">
-      <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-2.5 py-1.5 text-[11px] text-neutral-400">
-        <ChevronRight className="size-3 transition-transform group-open:rotate-90" />
-        <Wrench className="size-3.5 text-amber-400/80" />
-        <span>工具调用 {tools.length} 次</span>
+    <Collapsible className="mb-2 rounded-md border border-neutral-800/80 bg-neutral-950/40">
+      <CollapsibleTrigger className="flex w-full cursor-pointer flex-wrap items-center gap-1.5 px-2 py-1.5 text-left text-[11px] text-neutral-400 transition-colors hover:text-neutral-200">
+        <ChevronRight className="size-3 shrink-0 transition-transform data-[state=open]:rotate-90" />
+        <span>{summaryText}</span>
         {running > 0 ? (
           <span className="text-amber-400">进行中 {running}</span>
         ) : null}
@@ -922,20 +1243,87 @@ function ToolGroup({
         {streaming ? (
           <span className="text-neutral-600">展开查看实时步骤</span>
         ) : null}
-      </summary>
-      <div className="space-y-1.5 border-t border-neutral-800 p-2">
+      </CollapsibleTrigger>
+      <CollapsibleContent className="space-y-1.5 border-t border-neutral-800 p-2">
+        {summary.files.length > 0 ? (
+          <p className="text-[10px] leading-4 text-neutral-600">
+            编辑文件：{summary.files.join('，')}
+          </p>
+        ) : null}
         {tools.map((tool, index) => (
           <ToolCard key={`${messageId}-tool-${index}`} tool={tool} />
         ))}
-      </div>
-    </details>
+      </CollapsibleContent>
+    </Collapsible>
   )
+}
+
+const EDIT_TOOL_NAMES = new Set(['edit', 'write', 'patch', 'apply_patch', 'multiedit'])
+const SHELL_TOOL_NAMES = new Set(['shell', 'bash'])
+
+function normalizeToolPath(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.trim()) return ''
+  let path = raw.trim().replace(/\\/g, '/')
+  for (const marker of ['/agent-builder-author/', '/agent-code/']) {
+    const index = path.indexOf(marker)
+    if (index >= 0) {
+      const rest = path.slice(index + marker.length)
+      const slash = rest.indexOf('/')
+      if (slash >= 0) path = rest.slice(slash + 1)
+      break
+    }
+  }
+  return path
+}
+
+function summarizeTools(tools: BuilderToolEvent[]): {
+  files: string[]
+  commands: number
+} {
+  const files = new Set<string>()
+  let commands = 0
+  for (const tool of tools) {
+    const name = (tool.name || '').toLowerCase()
+    if (EDIT_TOOL_NAMES.has(name)) {
+      const input = isRecord(tool.input) ? tool.input : null
+      const rawPath = input?.path ?? input?.filePath ?? input?.file_path ?? ''
+      const path = normalizeToolPath(rawPath)
+      if (path) files.add(path)
+    } else if (SHELL_TOOL_NAMES.has(name)) {
+      commands += 1
+    }
+  }
+  return { files: [...files], commands }
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    // fall through to textarea fallback
+  }
+  try {
+    const textarea = document.createElement('textarea')
+    textarea.value = text
+    textarea.style.position = 'fixed'
+    textarea.style.opacity = '0'
+    document.body.appendChild(textarea)
+    textarea.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(textarea)
+    return ok
+  } catch {
+    return false
+  }
 }
 
 function ToolCard({ tool }: { tool: BuilderToolEvent }) {
   return (
-    <details className="mt-1.5 rounded-md border border-neutral-800 bg-neutral-950/50">
-      <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-2.5 py-1.5 text-[11px]">
+    <Collapsible className="mt-1.5 rounded-md border border-neutral-800 bg-neutral-950/50">
+      <CollapsibleTrigger className="flex w-full cursor-pointer flex-wrap items-center gap-2 px-2.5 py-1.5 text-left text-[11px]">
         <Wrench className="size-3.5 text-amber-400/80" />
         <span className="font-mono text-neutral-300">{tool.name}</span>
         {tool.title && tool.title !== tool.name ? (
@@ -944,8 +1332,8 @@ function ToolCard({ tool }: { tool: BuilderToolEvent }) {
         <Badge variant={toolStatusVariant(tool.status)} className="ml-auto">
           {tool.status}
         </Badge>
-      </summary>
-      <div className="space-y-2 border-t border-neutral-800 p-2.5">
+      </CollapsibleTrigger>
+      <CollapsibleContent className="space-y-2 border-t border-neutral-800 p-2.5">
         {tool.input !== undefined ? (
           <ToolPayload label="input" value={tool.input} />
         ) : null}
@@ -955,8 +1343,8 @@ function ToolCard({ tool }: { tool: BuilderToolEvent }) {
         {tool.input === undefined && tool.output === undefined ? (
           <p className="text-[10px] text-neutral-600">无输入/输出</p>
         ) : null}
-      </div>
-    </details>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 
@@ -1018,6 +1406,7 @@ function mapHistory(messages: BuilderMessage[]): ChatMessage[] {
       tools,
       usage,
       error,
+      codeChanged: Boolean(message.code_changed),
     })
   }
 

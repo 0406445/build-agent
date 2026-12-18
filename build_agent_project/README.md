@@ -356,7 +356,8 @@ cd apps/api && uv run python ../../scripts/e2e_smoke.py
 ```bash
 # 一键启动本机开发环境（推荐）
 cd build_agent_project
-./dev.sh           # Postgres/Redis + 迁移 + Builder:7102 + API:7101 + Web:7100
+./dev.sh           # 前台常驻：启动全部服务并实时输出 [api]/[builder]/[web] 日志，Ctrl+C 停止
+./dev.sh up -d     # 后台启动（日志写入 .dev/*.log）
 ./dev.sh status    # 查看状态
 ./dev.sh logs api  # 跟踪日志（api / builder / web）
 ./dev.sh down      # 停止应用（数据库保留）

@@ -1,7 +1,6 @@
 import { ArrowLeft, Compass } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { buttonVariants } from '@/components/ui/button'
-import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 
 export function NotFoundPage() {
   return (
@@ -13,13 +12,12 @@ export function NotFoundPage() {
         <p className="text-3xl font-semibold tracking-tight text-neutral-100">404</p>
         <p className="text-sm text-neutral-400">这个页面不存在或已经被移动。</p>
       </div>
-      <Link
-        to="/agents"
-        className={cn(buttonVariants({ variant: 'outline' }))}
-      >
-        <ArrowLeft className="size-4" />
-        返回 Agents
-      </Link>
+      <Button asChild variant="outline">
+        <Link to="/agents">
+          <ArrowLeft className="size-4" />
+          返回 Agents
+        </Link>
+      </Button>
     </div>
   )
 }

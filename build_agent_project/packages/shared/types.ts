@@ -204,6 +204,8 @@ export interface BuilderMessage {
   content: string;
   tool_calls: unknown | null;
   created_at: ISODateTime;
+  /** 该消息是否产生了可撤回的代码改动 */
+  code_changed?: boolean;
 }
 
 export interface WorkspaceSnapshot {
