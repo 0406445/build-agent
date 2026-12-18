@@ -35,6 +35,7 @@ import {
   deleteBuilderSessions,
   getSessionDetail,
   listSessions,
+  reattachBuilderStream,
   revertMessageCode,
   streamBuilderMessage,
   type BuilderDoneData,
@@ -49,6 +50,7 @@ import {
 import { uploadAttachments, type PendingAttachment } from '@/api/attachments'
 import { getErrorMessage } from '@/api/client'
 import { AttachmentPicker } from '@/components/chat/AttachmentPicker'
+import { FileDropOverlay } from '@/components/chat/FileDropOverlay'
 import { MarkdownContent } from '@/components/chat/MarkdownContent'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -58,6 +60,8 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
 import { Textarea } from '@/components/ui/textarea'
+import { useFileDrop } from '@/hooks/useFileDrop'
+import { mergePendingAttachments } from '@/lib/attachments'
 import { formatDateTime, formatMessageTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -116,6 +120,35 @@ export function ChatPanel({
   const listRef = useRef<HTMLDivElement | null>(null)
   const sessionMenuRef = useRef<HTMLDivElement | null>(null)
 
+  const dragDisabled = !session || sending || uploading
+  const { dragActive, dropping, dropProps } = useFileDrop({
+    disabled: dragDisabled,
+    onFiles: (items, info) => {
+      if (!store) return
+      if (items.length === 0 && info.skippedLarge.length === 0) {
+        store.set({ notice: '没有可添加的文件' })
+        return
+      }
+      if (items.length > 0) {
+        setPendingAttachments((prev) => mergePendingAttachments(prev, items))
+      }
+      const hints: string[] = []
+      if (info.skippedLarge.length > 0) {
+        const preview = info.skippedLarge.slice(0, 3).join('、')
+        const more =
+          info.skippedLarge.length > 3
+            ? ` 等 ${info.skippedLarge.length} 个`
+            : ''
+        hints.push(`已跳过超过 10MB 的文件：${preview}${more}`)
+      }
+      if (info.truncated) {
+        hints.push('附件超出限制（最多 300 个文件 / 50MB），超出部分已忽略')
+      }
+      store.set({ notice: hints.length > 0 ? hints.join('；') : null })
+    },
+  })
+  const inputDisabled = dragDisabled || dropping
+
   useEffect(() => {
     if (!sessionsOpen) return
     function handlePointerDown(event: MouseEvent) {
@@ -166,18 +199,24 @@ export function ChatPanel({
           store.set({ session: detail.session, loading: false, loaded: true })
           return
         }
+        const mapped = mapHistory(detail.messages)
+        const streamingMessage = mapped.find(
+          (message) => message.role === 'assistant' && message.streaming,
+        )
         store.set({
           session: detail.session,
-          messages: mapHistory(detail.messages),
+          messages: mapped,
           loading: false,
           loaded: true,
           error: null,
+          assistantId: streamingMessage?.id ?? null,
         })
         setSessions((prev) =>
           prev.map((item) =>
             item.id === detail.session.id ? detail.session : item,
           ),
         )
+        if (streamingMessage) void followActiveStream(detail.session.id)
       } catch (err: unknown) {
         store.set({ error: builderErrorMessage(err), loading: false })
       } finally {
@@ -248,6 +287,35 @@ export function ChatPanel({
             return prev
           })
         }
+        return true
+      }
+      case 'snapshot': {
+        const data = isRecord(event.data) ? event.data : null
+        if (!data) return true
+        const messageId =
+          typeof data.message_id === 'string' ? data.message_id : null
+        if (!messageId) return true
+        store.set({ assistantId: messageId })
+        ensureAssistant(messageId)
+        const tools = Array.isArray(data.tools)
+          ? data.tools
+              .map(parseToolData)
+              .filter((tool): tool is BuilderToolData => tool !== null)
+          : []
+        const usage = parseUsageData({
+          cost: data.cost,
+          tokens: data.tokens,
+        })
+        store.updateMessages((prev) =>
+          updateMessage(prev, messageId, (message) => ({
+            ...message,
+            content:
+              typeof data.content === 'string' ? data.content : message.content,
+            tools: tools.length > 0 ? tools : message.tools,
+            usage: usage && (usage.cost || usage.tokens) ? usage : message.usage,
+            streaming: true,
+          })),
+        )
         return true
       }
       case 'text': {
@@ -349,20 +417,81 @@ export function ChatPanel({
     }
   }
 
-  async function cancelActiveStream() {
+  async function cancelActiveStream(options?: { cancelServer?: boolean }) {
     if (!store) return
     const snapshot = store.getSnapshot()
     if (!snapshot.sending) return
     markAssistantDone()
     snapshot.stream?.cancel()
-    if (snapshot.session) {
+    // 续接中的后台轮次只是断开观察，不主动终止服务端运行；显式停止/删除会话才取消
+    const cancelServer = options?.cancelServer ?? !snapshot.following
+    if (snapshot.session && cancelServer) {
       try {
         await cancelBuilder(snapshot.session.id)
       } catch {
         // 停止失败不影响切换会话
       }
     }
-    store.set({ stream: null, sending: false, stopping: false, assistantId: null })
+    store.set({
+      stream: null,
+      sending: false,
+      stopping: false,
+      assistantId: null,
+      following: false,
+    })
+  }
+
+  async function followActiveStream(sessionId: string) {
+    if (!store) return
+    if (store.getSnapshot().session?.id !== sessionId) return
+    const stream = reattachBuilderStream(sessionId)
+    store.set({
+      stream,
+      sending: true,
+      following: true,
+      stopping: false,
+      streamError: null,
+    })
+    try {
+      for await (const event of stream.events) {
+        if (store.getSnapshot().session?.id !== sessionId) {
+          stream.cancel()
+          break
+        }
+        if (!handleEvent(event)) {
+          stream.cancel()
+          break
+        }
+      }
+    } catch (err: unknown) {
+      if (!isAbortError(err) && store.getSnapshot().session?.id === sessionId) {
+        if (err instanceof BuilderRequestError && err.status === 404) {
+          // 轮次在获取历史和续接之间刚好结束：重新拉一次最终历史
+          try {
+            const detail = await getSessionDetail(sessionId)
+            if (store.getSnapshot().session?.id === sessionId) {
+              store.set({
+                session: detail.session,
+                messages: mapHistory(detail.messages),
+              })
+            }
+          } catch {
+            // 忽略刷新失败
+          }
+        } else {
+          store.set({ streamError: builderErrorMessage(err) })
+        }
+      }
+    } finally {
+      const snapshot = store.getSnapshot()
+      if (snapshot.stream === stream) {
+        store.set({ stream: null, following: false })
+      }
+      if (snapshot.session?.id === sessionId) {
+        store.set({ sending: false, stopping: false })
+        markAssistantDone()
+      }
+    }
   }
 
   async function openSession(target: BuilderSessionInfo) {
@@ -387,22 +516,29 @@ export function ChatPanel({
       assistantId: null,
       lastDiff: null,
       lastSelfTest: null,
+      following: false,
     })
     try {
       const detail = await getSessionDetail(target.id)
       if (store.getSnapshot().session?.id !== target.id) return
+      const mapped = mapHistory(detail.messages)
+      const streamingMessage = mapped.find(
+        (message) => message.role === 'assistant' && message.streaming,
+      )
       store.set({
         session: detail.session,
-        messages: mapHistory(detail.messages),
+        messages: mapped,
         loading: false,
         loaded: true,
         error: null,
+        assistantId: streamingMessage?.id ?? null,
       })
       setSessions((prev) =>
         prev.map((item) =>
           item.id === detail.session.id ? detail.session : item,
         ),
       )
+      if (streamingMessage) void followActiveStream(detail.session.id)
     } catch (err: unknown) {
       if (store.getSnapshot().session?.id !== target.id) return
       store.set({
@@ -440,6 +576,7 @@ export function ChatPanel({
         assistantId: null,
         lastDiff: null,
         lastSelfTest: null,
+        following: false,
       })
     } catch (err: unknown) {
       store.set({ streamError: builderErrorMessage(err) })
@@ -460,7 +597,7 @@ export function ChatPanel({
     try {
       const snapshot = store.getSnapshot()
       if (snapshot.sending && snapshot.session && sessionIds.includes(snapshot.session.id)) {
-        await cancelActiveStream()
+        await cancelActiveStream({ cancelServer: true })
       }
       const response = await deleteBuilderSessions(sessionIds)
       const deleted = new Set(response.deleted)
@@ -530,7 +667,7 @@ export function ChatPanel({
 
     setDraft('')
     setPendingAttachments([])
-    store.set({ sending: true, assistantId: null })
+    store.set({ sending: true, assistantId: null, following: false })
     store.updateMessages((prev) => [
       ...prev,
       {
@@ -593,7 +730,7 @@ export function ChatPanel({
       store.set({ streamError: builderErrorMessage(err) })
     } finally {
       store.getSnapshot().stream?.cancel()
-      store.set({ stream: null, sending: false, stopping: false })
+      store.set({ stream: null, sending: false, stopping: false, following: false })
       markAssistantDone()
     }
   }
@@ -669,7 +806,10 @@ export function ChatPanel({
   const hasStreamingMessage = messages.some((message) => message.streaming)
 
   return (
-    <section className="flex min-h-[520px] flex-col overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/30 xl:min-h-0">
+    <section
+      className="relative flex min-h-[520px] flex-col overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/30 xl:min-h-0"
+      {...dropProps}
+    >
       <div className="flex items-center justify-between border-b border-neutral-800 px-4 py-3">
         <div className="flex items-center gap-2">
           <MessageSquare className="size-4 text-neutral-400" />
@@ -926,15 +1066,15 @@ export function ChatPanel({
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={handleKeyDown}
             rows={3}
-            disabled={!session || sending || uploading}
-            placeholder="描述需求，或要求 Builder 修改代码…"
+            disabled={inputDisabled}
+            placeholder="描述需求，或要求 Builder 修改代码…（可拖入文件 / 文件夹）"
             className="min-h-0 resize-none border-0 bg-transparent px-1 py-1 text-sm text-neutral-100 shadow-none placeholder:text-neutral-600 focus-visible:border-transparent focus-visible:ring-0 disabled:cursor-not-allowed disabled:opacity-50"
             aria-label="Builder 消息"
           />
           <AttachmentPicker
             pending={pendingAttachments}
             onChange={setPendingAttachments}
-            disabled={!session || sending || uploading}
+            disabled={inputDisabled}
             className="mt-1 border-t border-neutral-800/60 pt-1.5"
           />
           <div className="mt-1 flex items-center justify-between gap-2">
@@ -959,7 +1099,12 @@ export function ChatPanel({
               <Button
                 type="submit"
                 size="sm"
-                disabled={(!draft.trim() && pendingAttachments.length === 0) || !session || uploading}
+                disabled={
+                  (!draft.trim() && pendingAttachments.length === 0) ||
+                  !session ||
+                  uploading ||
+                  dropping
+                }
               >
                 <Send className="size-3.5" />
                 {uploading ? '上传中…' : '发送'}
@@ -968,6 +1113,7 @@ export function ChatPanel({
           </div>
         </div>
       </form>
+      <FileDropOverlay active={dragActive || dropping} busy={dropping} />
     </section>
   )
 }
@@ -1033,100 +1179,106 @@ function MessageItem({
       </div>
       <div
         className={cn(
-          'max-w-[88%] min-w-0 rounded-lg px-3 py-2 text-xs leading-5',
-          isUser
-            ? 'bg-neutral-100 text-neutral-950'
-            : 'border border-neutral-800 bg-neutral-900 text-neutral-300',
+          'flex max-w-[88%] min-w-0 flex-col',
+          isUser ? 'items-end' : 'items-start',
         )}
       >
         <div
           className={cn(
-            'mb-0.5 flex items-center gap-2 text-[10px] font-medium',
-            isUser ? 'justify-end text-neutral-600' : 'text-neutral-500',
+            'min-w-0 max-w-full rounded-lg px-3 py-2 text-xs leading-5',
+            isUser
+              ? 'bg-neutral-100 text-neutral-950'
+              : 'text-neutral-300',
           )}
         >
-          <span>{isUser ? '你' : 'Builder'}</span>
-          {message.createdAt ? (
-            <span
-              className={cn(
-                'font-mono font-normal',
-                isUser ? 'text-neutral-500' : 'text-neutral-600',
-              )}
-            >
-              {formatMessageTime(message.createdAt)}
-            </span>
-          ) : null}
-        </div>
-
-        {message.attachments && message.attachments.length > 0 ? (
-          <div className={cn('mb-1 flex flex-wrap gap-1', isUser && 'justify-end')}>
-            {message.attachments.map((name) => (
+          <div
+            className={cn(
+              'mb-0.5 flex items-center gap-2 text-[10px] font-medium',
+              isUser ? 'justify-end text-neutral-600' : 'text-neutral-500',
+            )}
+          >
+            <span>{isUser ? '你' : 'Builder'}</span>
+            {message.createdAt ? (
               <span
-                key={name}
                 className={cn(
-                  'inline-flex max-w-[240px] items-center gap-1 rounded border px-1.5 py-0.5 text-[10px]',
-                  isUser
-                    ? 'border-neutral-300 bg-neutral-200 text-neutral-700'
-                    : 'border-neutral-800 bg-neutral-950 text-neutral-400',
+                  'font-mono font-normal',
+                  isUser ? 'text-neutral-500' : 'text-neutral-600',
                 )}
               >
-                <Paperclip className="size-2.5 shrink-0" />
-                <span className="truncate">{name}</span>
+                {formatMessageTime(message.createdAt)}
               </span>
-            ))}
+            ) : null}
           </div>
-        ) : null}
 
-        {!isUser && message.tools && message.tools.length > 0 ? (
-          <ToolGroup
-            messageId={message.id}
-            tools={message.tools}
-            streaming={message.streaming}
-          />
-        ) : null}
+          {message.attachments && message.attachments.length > 0 ? (
+            <div className={cn('mb-1 flex flex-wrap gap-1', isUser && 'justify-end')}>
+              {message.attachments.map((name) => (
+                <span
+                  key={name}
+                  className={cn(
+                    'inline-flex max-w-[240px] items-center gap-1 rounded border px-1.5 py-0.5 text-[10px]',
+                    isUser
+                      ? 'border-neutral-300 bg-neutral-200 text-neutral-700'
+                      : 'border-neutral-800 bg-neutral-950 text-neutral-400',
+                  )}
+                >
+                  <Paperclip className="size-2.5 shrink-0" />
+                  <span className="truncate">{name}</span>
+                </span>
+              ))}
+            </div>
+          ) : null}
 
-        {message.content ? (
-          isUser ? (
-            <p className="whitespace-pre-wrap break-words">{message.content}</p>
+          {!isUser && message.tools && message.tools.length > 0 ? (
+            <ToolGroup
+              messageId={message.id}
+              tools={message.tools}
+              streaming={message.streaming}
+            />
+          ) : null}
+
+          {message.content ? (
+            isUser ? (
+              <p className="whitespace-pre-wrap break-words">{message.content}</p>
+            ) : (
+              <MarkdownContent content={message.content} />
+            )
+          ) : message.streaming ? (
+            <p className="flex items-center gap-1.5 text-neutral-500">
+              <span className="inline-block h-3.5 w-1.5 animate-pulse bg-neutral-400" />
+              正在生成…
+            </p>
           ) : (
-            <MarkdownContent content={message.content} />
-          )
-        ) : message.streaming ? (
-          <p className="flex items-center gap-1.5 text-neutral-500">
-            <span className="inline-block h-3.5 w-1.5 animate-pulse bg-neutral-400" />
-            正在生成…
-          </p>
-        ) : (
-          <p className="text-neutral-600">（无文本输出）</p>
-        )}
+            <p className="text-neutral-600">（无文本输出）</p>
+          )}
 
-        {message.usage ? (
-          <p className="mt-1.5 border-t border-neutral-800 pt-1.5 font-mono text-[10px] text-neutral-600">
-            {formatCost(message.usage.cost)} · {message.usage.tokens ?? '—'} tokens
-          </p>
-        ) : null}
+          {message.usage && (message.usage.cost || message.usage.tokens) ? (
+            <p className="mt-1.5 font-mono text-[10px] text-neutral-600">
+              {formatCost(message.usage.cost)} · {message.usage.tokens ?? '—'} tokens
+            </p>
+          ) : null}
 
-        {message.error ? (
-          <p className="mt-1.5 break-words text-[10px] text-red-400">
-            {message.error}
-          </p>
-        ) : null}
+          {message.error ? (
+            <p className="mt-1.5 break-words text-[10px] text-red-400">
+              {message.error}
+            </p>
+          ) : null}
 
-        {message.streaming && message.content ? (
-          <span className="ml-1 inline-block h-3 w-1.5 animate-pulse bg-neutral-400 align-middle" />
-        ) : null}
+          {message.streaming && message.content ? (
+            <span className="ml-1 inline-block h-3 w-1.5 animate-pulse bg-neutral-400 align-middle" />
+          ) : null}
+        </div>
 
         {showActions && message.content ? (
           <div
             className={cn(
-              'mt-2 flex items-center gap-0.5',
+              'mt-1 flex items-center gap-0.5',
               isUser ? 'justify-end' : 'justify-start',
             )}
           >
             <ActionIconButton
               title={copied ? '已复制' : '复制消息'}
               onClick={() => void handleCopy()}
-              tone={isUser ? 'light' : 'dark'}
             >
               {copied ? (
                 <Check className="size-3.5" />
@@ -1139,7 +1291,6 @@ function MessageItem({
                 title="撤回这条消息产生的代码改动"
                 onClick={onRevertCode}
                 disabled={Boolean(disabled || reverting)}
-                tone="dark"
               >
                 {reverting ? (
                   <RotateCw className="size-3.5 animate-spin" />
@@ -1153,7 +1304,6 @@ function MessageItem({
                 title="从这条消息创建新对话"
                 onClick={onBranch}
                 disabled={Boolean(disabled || branching)}
-                tone={isUser ? 'light' : 'dark'}
               >
                 {branching ? (
                   <RotateCw className="size-3.5 animate-spin" />
@@ -1173,13 +1323,11 @@ function ActionIconButton({
   title,
   onClick,
   disabled,
-  tone,
   children,
 }: {
   title: string
   onClick?: () => void
   disabled?: boolean
-  tone: 'light' | 'dark'
   children: ReactNode
 }) {
   return (
@@ -1190,12 +1338,7 @@ function ActionIconButton({
       disabled={disabled}
       title={title}
       aria-label={title}
-      className={cn(
-        'size-6 rounded transition-colors disabled:opacity-40',
-        tone === 'light'
-          ? 'text-neutral-500 hover:bg-neutral-300 hover:text-neutral-800'
-          : 'text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200',
-      )}
+      className="size-6 rounded text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200 disabled:opacity-40"
     >
       {children}
     </Button>
@@ -1367,7 +1510,7 @@ function StreamingBubble() {
       <div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-neutral-800 bg-neutral-900">
         <Bot className="size-3.5 text-emerald-400" />
       </div>
-      <div className="rounded-lg border border-neutral-800 bg-neutral-900 px-3 py-2">
+      <div className="px-3 py-2">
         <p className="mb-0.5 text-[10px] font-medium text-neutral-500">Builder</p>
         <p className="flex items-center gap-1.5 text-xs text-neutral-400">
           <span className="inline-block h-3.5 w-1.5 animate-pulse bg-neutral-400" />
@@ -1407,6 +1550,7 @@ function mapHistory(messages: BuilderMessage[]): ChatMessage[] {
       usage,
       error,
       codeChanged: Boolean(message.code_changed),
+      streaming: Boolean(message.streaming),
     })
   }
 

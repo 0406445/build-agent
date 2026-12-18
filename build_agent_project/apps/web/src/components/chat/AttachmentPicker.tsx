@@ -3,6 +3,7 @@ import { FolderOpen, Paperclip, X } from 'lucide-react'
 import type { PendingAttachment } from '@/api/attachments'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { mergePendingAttachments } from '@/lib/attachments'
 import { cn } from '@/lib/utils'
 
 interface AttachmentPickerProps {
@@ -29,18 +30,13 @@ export function AttachmentPicker({
 
   function addFiles(list: FileList | null) {
     if (!list || list.length === 0) return
-    const next = [...pending]
-    const seen = new Set(next.map((item) => `${item.path}:${item.file.size}`))
-    for (const file of Array.from(list)) {
-      const path =
+    const incoming = Array.from(list).map((file) => ({
+      file,
+      path:
         (file as File & { webkitRelativePath?: string }).webkitRelativePath ||
-        file.name
-      const key = `${path}:${file.size}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      next.push({ file, path })
-    }
-    onChange(next.slice(0, 300))
+        file.name,
+    }))
+    onChange(mergePendingAttachments(pending, incoming))
   }
 
   function remove(index: number) {
@@ -74,7 +70,11 @@ export function AttachmentPicker({
           <span className="text-[10px] text-neutral-600">
             {pending.length} 个 · {humanSize(total)}
           </span>
-        ) : null}
+        ) : (
+          <span className="text-[10px] text-neutral-600">
+            或直接拖入文件 / 文件夹
+          </span>
+        )}
         <Input
           ref={fileRef}
           type="file"

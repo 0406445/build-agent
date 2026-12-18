@@ -206,6 +206,8 @@ export interface BuilderMessage {
   created_at: ISODateTime;
   /** 该消息是否产生了可撤回的代码改动 */
   code_changed?: boolean;
+  /** Builder 轮次是否仍在进行中（刷新后可续接） */
+  streaming?: boolean;
 }
 
 export interface WorkspaceSnapshot {

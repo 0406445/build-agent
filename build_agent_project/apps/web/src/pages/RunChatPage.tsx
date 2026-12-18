@@ -43,6 +43,7 @@ import {
 } from '@/api/threads'
 import { GraphCanvas } from '@/components/graph/GraphCanvas'
 import { AttachmentPicker } from '@/components/chat/AttachmentPicker'
+import { FileDropOverlay } from '@/components/chat/FileDropOverlay'
 import { MarkdownContent } from '@/components/chat/MarkdownContent'
 import { AgentIdentity } from '@/components/layout/AgentIdentity'
 import { AgentTabs } from '@/components/layout/AgentTabs'
@@ -57,6 +58,8 @@ import {
 import { Label } from '@/components/ui/label'
 import { Select } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
+import { useFileDrop } from '@/hooks/useFileDrop'
+import { mergePendingAttachments } from '@/lib/attachments'
 import { formatDateTime, formatMessageTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -127,6 +130,7 @@ export function RunChatPage() {
   const [interrupt, setInterrupt] = useState<unknown>(null)
   const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([])
   const [uploading, setUploading] = useState(false)
+  const [attachNotice, setAttachNotice] = useState<string | null>(null)
 
   const [activeNodes, setActiveNodes] = useState<string[]>([])
   const [completedNodes, setCompletedNodes] = useState<string[]>([])
@@ -134,6 +138,34 @@ export function RunChatPage() {
 
   const streamRef = useRef<RunStream | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
+
+  const dragDisabled = !thread || running || uploading
+  const { dragActive, dropping, dropProps } = useFileDrop({
+    disabled: dragDisabled,
+    onFiles: (items, info) => {
+      if (items.length === 0 && info.skippedLarge.length === 0) {
+        setAttachNotice('没有可添加的文件')
+        return
+      }
+      if (items.length > 0) {
+        setPendingAttachments((prev) => mergePendingAttachments(prev, items))
+      }
+      const hints: string[] = []
+      if (info.skippedLarge.length > 0) {
+        const preview = info.skippedLarge.slice(0, 3).join('、')
+        const more =
+          info.skippedLarge.length > 3
+            ? ` 等 ${info.skippedLarge.length} 个`
+            : ''
+        hints.push(`已跳过超过 10MB 的文件：${preview}${more}`)
+      }
+      if (info.truncated) {
+        hints.push('附件超出限制（最多 300 个文件 / 50MB），超出部分已忽略')
+      }
+      setAttachNotice(hints.length > 0 ? hints.join('；') : null)
+    },
+  })
+  const inputDisabled = dragDisabled || dropping
 
   useEffect(() => {
     if (!agentId) {
@@ -786,7 +818,7 @@ export function RunChatPage() {
           />
         </aside>
 
-        <div className="flex min-h-0 flex-col">
+        <div className="relative flex min-h-0 flex-col" {...dropProps}>
           <div className="flex shrink-0 items-center gap-2 border-b border-neutral-800 px-4 py-2 xl:hidden">
             <History className="size-3.5 shrink-0 text-neutral-500" />
             <Select
@@ -980,12 +1012,17 @@ export function RunChatPage() {
           ) : null}
 
           <div className="shrink-0 border-t border-neutral-800 bg-neutral-950/80 p-4">
+            {attachNotice ? (
+              <p className="mx-auto mb-1.5 max-w-3xl px-1 text-[11px] text-neutral-500">
+                {attachNotice}
+              </p>
+            ) : null}
             <form className="mx-auto max-w-3xl" onSubmit={handleSubmit}>
               <div className="rounded-xl border border-neutral-800 bg-neutral-900/50 p-2 focus-within:border-neutral-700">
                 <AttachmentPicker
                   pending={pendingAttachments}
                   onChange={setPendingAttachments}
-                  disabled={!thread || running || uploading}
+                  disabled={inputDisabled}
                   className="px-1 pb-1"
                 />
                 <Textarea
@@ -993,11 +1030,11 @@ export function RunChatPage() {
                   onChange={(event) => setDraft(event.target.value)}
                   onKeyDown={handleKeyDown}
                   rows={2}
-                  disabled={!thread || Boolean(interrupt)}
+                  disabled={!thread || Boolean(interrupt) || dropping}
                   placeholder={
                     interrupt
                       ? '请先批准或拒绝上面的审批卡…'
-                      : '输入消息，与已发布的 Agent 对话…'
+                      : '输入消息，与已发布的 Agent 对话…（可拖入文件 / 文件夹）'
                   }
                   className="min-h-0 resize-none border-0 bg-transparent px-2 py-1.5 text-sm text-neutral-100 shadow-none placeholder:text-neutral-600 focus-visible:border-transparent focus-visible:ring-0 disabled:cursor-not-allowed disabled:opacity-50"
                   aria-label="运行消息"
@@ -1023,7 +1060,8 @@ export function RunChatPage() {
                         (!draft.trim() && pendingAttachments.length === 0) ||
                         !thread ||
                         Boolean(interrupt) ||
-                        uploading
+                        uploading ||
+                        dropping
                       }
                     >
                       <Send className="size-3.5" />
@@ -1034,6 +1072,7 @@ export function RunChatPage() {
               </div>
             </form>
           </div>
+          <FileDropOverlay active={dragActive || dropping} busy={dropping} />
         </div>
 
         <aside className="flex min-h-0 flex-col border-t border-neutral-800 xl:border-l xl:border-t-0">

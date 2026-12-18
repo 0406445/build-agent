@@ -40,5 +40,5 @@ description: 新建 Agent 或大改业务流程时使用。按「理解→设计
 
 - `design.json` 里每个 active 场景都有 flow 和 implementation_map 行；
 - `get_graph()` 能出图，节点/条件有业务名称；
-- 至少一个 smoke 或平台自测通过；
+- 至少一个本地 smoke / 本地自检通过（平台自测 `self-test` 仅在用户明确要求时执行）；
 - 回复里有「交付摘要」（含验证与自审）。

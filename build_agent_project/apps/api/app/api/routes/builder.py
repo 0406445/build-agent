@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+import time
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy import delete, select
+from sqlalchemy import case, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
@@ -57,6 +61,229 @@ Session = Annotated[AsyncSession, Depends(get_session)]
 
 def sse(event: str, data: Any) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+FLUSH_INTERVAL_S = 0.4
+
+
+@dataclass
+class ActiveBuilderRun:
+    """进行中的 Builder 轮次：与 HTTP 连接解耦，刷新页面后可重新订阅。"""
+
+    session_id: str
+    assistant_id: str
+    user_message_id: str
+    text_parts: list[str] = field(default_factory=list)
+    tools: list[dict[str, Any]] = field(default_factory=list)
+    cost: float = 0.0
+    tokens: int = 0
+    error: dict[str, Any] | None = None
+    done: bool = False
+    last_flush: float = field(default_factory=time.monotonic)
+    subscribers: set[asyncio.Queue[tuple[str, Any]]] = field(default_factory=set)
+    task: asyncio.Task[None] | None = None
+
+    def content(self) -> str:
+        return "".join(self.text_parts)
+
+    def payload(self) -> dict[str, Any]:
+        return {
+            "events": self.tools,
+            "cost": self.cost,
+            "tokens": self.tokens,
+            "error": self.error,
+        }
+
+    def publish(self, event: str, data: Any) -> None:
+        for queue in list(self.subscribers):
+            queue.put_nowait((event, data))
+
+    def subscribe(self) -> asyncio.Queue[tuple[str, Any]]:
+        queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+        self.subscribers.add(queue)
+        return queue
+
+    def unsubscribe(self, queue: asyncio.Queue[tuple[str, Any]]) -> None:
+        self.subscribers.discard(queue)
+
+
+# key: session_id（字符串）
+_ACTIVE_RUNS: dict[str, ActiveBuilderRun] = {}
+
+
+async def _flush_run(run: ActiveBuilderRun) -> None:
+    """把当前已生成的内容增量写库，保证刷新/断线后历史里能看到进度。"""
+    run.last_flush = time.monotonic()
+    async with SessionLocal() as db:
+        message = await db.get(BuilderMessage, uuid.UUID(run.assistant_id))
+        if message is None:
+            return
+        message.content = run.content()
+        message.tool_calls = run.payload()
+        await db.commit()
+
+
+async def _maybe_flush(run: ActiveBuilderRun, force: bool = False) -> None:
+    if not force and time.monotonic() - run.last_flush < FLUSH_INTERVAL_S:
+        return
+    try:
+        await _flush_run(run)
+    except Exception:  # noqa: BLE001 - 增量落库失败不应中断对话
+        pass
+
+
+async def _run_builder_turn(
+    run: ActiveBuilderRun,
+    workspace: Path,
+    prompt_content: str,
+    external_session_id: str | None,
+    draft_id: uuid.UUID,
+) -> None:
+    """后台执行一轮 Builder：消费 sidecar 事件流、增量落库、广播给订阅者。"""
+    external = external_session_id
+    try:
+        try:
+            async for event, raw in stream_chat(
+                str(workspace),
+                prompt_content,
+                external_session_id,
+                request_id=run.session_id,
+            ):
+                try:
+                    data = json.loads(raw)
+                except json.JSONDecodeError:
+                    data = {"raw": raw}
+                if event == "text":
+                    delta = str(data.get("delta") or "")
+                    if delta:
+                        run.text_parts.append(delta)
+                    run.publish("text", {"delta": delta})
+                    await _maybe_flush(run)
+                elif event == "tool":
+                    run.tools.append(data)
+                    run.publish("tool", data)
+                    await _maybe_flush(run, force=True)
+                elif event == "usage":
+                    run.cost = float(data.get("cost") or run.cost)
+                    run.tokens = int(data.get("tokens") or run.tokens)
+                    run.publish("usage", {"cost": run.cost, "tokens": run.tokens})
+                elif event == "self_test":
+                    run.publish("self_test", data)
+                elif event == "error":
+                    run.error = {
+                        "code": str(data.get("code") or "BUILDER_ERROR"),
+                        "message": str(data.get("message") or "builder error"),
+                    }
+                    run.publish("error", run.error)
+                elif event == "done":
+                    external = str(data.get("session_id") or external or "") or None
+        except AppError as exc:
+            run.error = {"code": exc.code, "message": exc.message}
+            run.publish("error", run.error)
+        except asyncio.CancelledError:
+            run.error = {"code": "INTERRUPTED", "message": "Builder 运行被中断"}
+            raise
+        except Exception as exc:  # noqa: BLE001
+            run.error = {"code": "BUILDER_ERROR", "message": str(exc) or "builder error"}
+            run.publish("error", run.error)
+
+        turn_commit = ""
+        try:
+            turn_commit = commit_turn(workspace, f"builder turn {run.assistant_id}")
+        except Exception:  # noqa: BLE001 - 提交失败不阻断对话，仅禁用撤回
+            turn_commit = ""
+
+        diff: dict[str, Any] = {"patch": "", "files": []}
+        try:
+            diff = git_diff(workspace)
+        except AppError:
+            pass
+
+        design: dict[str, Any] | None = None
+        design_path = workspace / "design.json"
+        if design_path.is_file():
+            try:
+                design = json.loads(design_path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                design = None
+
+        try:
+            async with SessionLocal() as db:
+                current = await db.get(BuilderSession, uuid.UUID(run.session_id))
+                # 会话可能在运行期间被删除：此时跳过落库，避免外键错误
+                if current is not None:
+                    if external:
+                        current.external_session_id = external
+                    current.progress = _extract_progress(run.content(), diff["files"])
+                    current.updated_at = datetime.now(UTC)
+                    message = await db.get(BuilderMessage, uuid.UUID(run.assistant_id))
+                    if message is None:
+                        message = BuilderMessage(
+                            id=uuid.UUID(run.assistant_id),
+                            session_id=uuid.UUID(run.session_id),
+                            role="assistant",
+                        )
+                        db.add(message)
+                    message.content = run.content()
+                    message.tool_calls = run.payload()
+                    if turn_commit:
+                        db.add(
+                            WorkspaceSnapshot(
+                                session_id=uuid.UUID(run.session_id),
+                                message_id=uuid.UUID(run.assistant_id),
+                                draft_id=draft_id,
+                                git_commit=turn_commit,
+                                diff=diff["patch"][:200000],
+                            )
+                        )
+                    if design is not None:
+                        current_draft = await db.get(Draft, draft_id)
+                        if current_draft is not None:
+                            current_draft.design = design
+                    await db.commit()
+        except Exception as exc:  # noqa: BLE001 - 落库失败也要通知订阅者结束
+            if run.error is None:
+                run.error = {
+                    "code": "BUILDER_ERROR",
+                    "message": str(exc) or "builder finalize error",
+                }
+
+        run.publish(
+            "done",
+            {
+                "message_id": run.assistant_id,
+                "session_id": run.session_id,
+                "external_session_id": external,
+                "diff": diff,
+                "code_changed": bool(turn_commit),
+                "error": run.error,
+            },
+        )
+    except asyncio.CancelledError:
+        run.error = run.error or {
+            "code": "INTERRUPTED",
+            "message": "Builder 运行被中断",
+        }
+        try:
+            await asyncio.shield(_flush_run(run))
+        except Exception:  # noqa: BLE001
+            pass
+        run.publish("error", run.error)
+        run.publish(
+            "done",
+            {
+                "message_id": run.assistant_id,
+                "session_id": run.session_id,
+                "external_session_id": external_session_id,
+                "diff": {"patch": "", "files": []},
+                "code_changed": False,
+                "error": run.error,
+            },
+        )
+        raise
+    finally:
+        run.done = True
+        _ACTIVE_RUNS.pop(run.session_id, None)
 
 
 
@@ -174,7 +401,11 @@ async def _ordered_messages(
             await session.scalars(
                 select(BuilderMessage)
                 .where(BuilderMessage.session_id == session_id)
-                .order_by(BuilderMessage.created_at.asc())
+                .order_by(
+                    BuilderMessage.created_at.asc(),
+                    # 同一轮 user / assistant 可能在同一时间戳落库，保证 user 在前
+                    case((BuilderMessage.role == "user", 0), else_=1),
+                )
             )
         ).all()
     )
@@ -228,9 +459,23 @@ async def get_session_detail(session_id: uuid.UUID, session: Session) -> Session
     row = await _session_row(session, session_id)
     draft = await _draft(session, row.agent_id)
     messages = await _ordered_messages(session, row.id)
+    outs = await _message_outs(session, draft, messages)
+    run = _ACTIVE_RUNS.get(str(row.id))
+    if run is not None:
+        # 运行中的轮次直接返回内存里的最新内容，并标记 streaming 供前端续接
+        for index, out in enumerate(outs):
+            if str(out.id) == run.assistant_id:
+                outs[index] = out.model_copy(
+                    update={
+                        "content": run.content(),
+                        "tool_calls": run.payload(),
+                        "streaming": True,
+                    }
+                )
+                break
     return SessionDetail(
         session=SessionOut.model_validate(row),
-        messages=await _message_outs(session, draft, messages),
+        messages=outs,
     )
 
 
@@ -337,6 +582,13 @@ async def stream_message(
                 f"{history_text}\n\n[当前消息]\n{prompt_content}"
             )
 
+    if str(row.id) in _ACTIVE_RUNS:
+        raise AppError(
+            "CONFLICT",
+            "session is still running; wait for it to finish or cancel it",
+            status_code=409,
+        )
+
     title_text = " ".join((content or display_content).split())[:60]
     if title_text and (
         not row.title.strip()
@@ -346,6 +598,7 @@ async def stream_message(
     ):
         row.title = title_text
     user_message_id = uuid.uuid4()
+    assistant_id = uuid.uuid4()
     session.add(
         BuilderMessage(
             id=user_message_id,
@@ -354,132 +607,97 @@ async def stream_message(
             content=display_content,
         )
     )
+    # 先把 assistant 占位消息落库，后续增量更新，刷新页面也能看到正在生成的内容
+    session.add(
+        BuilderMessage(
+            id=assistant_id,
+            session_id=row.id,
+            role="assistant",
+            content="",
+            tool_calls={"events": [], "cost": 0, "tokens": 0, "error": None},
+        )
+    )
     await session.commit()
 
-    async def generate() -> AsyncIterator[str]:
-        assistant_id = uuid.uuid4()
-        text_parts: list[str] = []
-        tools: list[dict[str, Any]] = []
-        external: str | None = row.external_session_id
-        cost = 0.0
-        tokens = 0
-        error: dict[str, Any] | None = None
+    run = ActiveBuilderRun(
+        session_id=str(row.id),
+        assistant_id=str(assistant_id),
+        user_message_id=str(user_message_id),
+    )
+    # 先订阅再启动任务，避免漏掉最开始的事件
+    queue = run.subscribe()
+    _ACTIVE_RUNS[run.session_id] = run
 
-        yield sse(
-            "metadata",
-            {
-                "message_id": str(assistant_id),
-                "user_message_id": str(user_message_id),
-                "session_id": str(row.id),
-            },
-        )
+    async def consume() -> None:
         # 先把上一轮遗留的未提交改动存成 checkpoint，这样本轮结束后的 commit 只包含本轮改动
         try:
             commit_turn(workspace, f"checkpoint before {row.id}")
         except Exception:  # noqa: BLE001, S110 - git 不可用不应阻断对话
             pass
-        try:
-            async for event, raw in stream_chat(
-                str(workspace), prompt_content, row.external_session_id, request_id=str(row.id)
-            ):
-                try:
-                    data = json.loads(raw)
-                except json.JSONDecodeError:
-                    data = {"raw": raw}
-                if event == "text":
-                    delta = str(data.get("delta") or "")
-                    if delta:
-                        text_parts.append(delta)
-                    yield sse("text", {"delta": delta})
-                elif event == "tool":
-                    tools.append(data)
-                    yield sse("tool", data)
-                elif event == "usage":
-                    cost = float(data.get("cost") or cost)
-                    tokens = int(data.get("tokens") or tokens)
-                    yield sse("usage", {"cost": cost, "tokens": tokens})
-                elif event == "self_test":
-                    yield sse("self_test", data)
-                elif event == "error":
-                    error = {
-                        "code": str(data.get("code") or "BUILDER_ERROR"),
-                        "message": str(data.get("message") or "builder error"),
-                    }
-                    yield sse("error", error)
-                elif event == "done":
-                    external = str(data.get("session_id") or external or "") or None
-        except AppError as exc:
-            error = {"code": exc.code, "message": exc.message}
-            yield sse("error", error)
-
-        turn_commit = ""
-        try:
-            turn_commit = commit_turn(workspace, f"builder turn {assistant_id}")
-        except Exception:  # noqa: BLE001 - 提交失败不阻断对话，仅禁用撤回
-            turn_commit = ""
-
-        diff = {"patch": "", "files": []}
-        try:
-            diff = git_diff(workspace)
-        except AppError:
-            pass
-
-        design: dict[str, Any] | None = None
-        design_path = workspace / "design.json"
-        if design_path.is_file():
-            try:
-                design = json.loads(design_path.read_text(encoding="utf-8"))
-            except json.JSONDecodeError:
-                design = None
-
-        async with SessionLocal() as db:
-            current = await db.get(BuilderSession, row.id)
-            if current is not None:
-                if external:
-                    current.external_session_id = external
-                current.progress = _extract_progress("".join(text_parts), diff["files"])
-                current.updated_at = datetime.now(UTC)
-            db.add(
-                BuilderMessage(
-                    id=assistant_id,
-                    session_id=row.id,
-                    role="assistant",
-                    content="".join(text_parts),
-                    tool_calls={
-                        "events": tools,
-                        "cost": cost,
-                        "tokens": tokens,
-                        "error": error,
-                    },
-                )
-            )
-            if turn_commit:
-                db.add(
-                    WorkspaceSnapshot(
-                        session_id=row.id,
-                        message_id=assistant_id,
-                        draft_id=draft.id,
-                        git_commit=turn_commit,
-                        diff=diff["patch"][:200000],
-                    )
-                )
-            if design is not None:
-                current_draft = await db.get(Draft, draft.id)
-                if current_draft is not None:
-                    current_draft.design = design
-            await db.commit()
-
-        yield sse(
-            "done",
-            {
-                "message_id": str(assistant_id),
-                "session_id": str(row.id),
-                "external_session_id": external,
-                "diff": diff,
-                "code_changed": bool(turn_commit),
-                "error": error,
-            },
+        await _run_builder_turn(
+            run, workspace, prompt_content, row.external_session_id, draft.id
         )
+
+    run.task = asyncio.create_task(consume())
+
+    async def generate() -> AsyncIterator[str]:
+        try:
+            yield sse(
+                "metadata",
+                {
+                    "message_id": run.assistant_id,
+                    "user_message_id": run.user_message_id,
+                    "session_id": run.session_id,
+                },
+            )
+            while True:
+                event, data = await queue.get()
+                yield sse(event, data)
+                if event == "done":
+                    break
+        finally:
+            # 客户端断开（刷新/关闭页面）只取消订阅，后台任务继续跑并落库
+            run.unsubscribe(queue)
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/builder/sessions/{session_id}/stream")
+async def reattach_stream(session_id: uuid.UUID) -> StreamingResponse:
+    """刷新后重新接入当前会话进行中的 Builder 流：先发全量快照，再续传增量事件。"""
+    run = _ACTIVE_RUNS.get(str(session_id))
+    if run is None or run.done:
+        raise AppError(
+            "NOT_FOUND",
+            "no active builder run for this session",
+            status_code=404,
+        )
+    queue = run.subscribe()
+    snapshot = {
+        "message_id": run.assistant_id,
+        "user_message_id": run.user_message_id,
+        "session_id": run.session_id,
+        "content": run.content(),
+        "tools": list(run.tools),
+        "cost": run.cost,
+        "tokens": run.tokens,
+        "error": run.error,
+    }
+
+    async def generate() -> AsyncIterator[str]:
+        try:
+            yield sse("snapshot", snapshot)
+            while True:
+                event, data = await queue.get()
+                yield sse(event, data)
+                if event == "done":
+                    break
+        finally:
+            run.unsubscribe(queue)
 
     return StreamingResponse(
         generate(),

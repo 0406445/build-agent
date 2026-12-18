@@ -29,7 +29,7 @@ uv run python -c "from agent.graph import graph; j=graph.get_graph(xray=True).to
 uv run python -c "from agent.tools import TOOLS; print([t.name for t in TOOLS])"
 ```
 
-2. 需要真实运行证据时，读 `self-test` 跑：
+2. 只有用户明确要求真实运行验证时，才读 `self-test` 跑（不要主动运行；未跑在结论里写「未验证」）：
 
 ```bash
 node scripts/platform_selftest.mjs --input "<从业务需求里取的一条输入>"

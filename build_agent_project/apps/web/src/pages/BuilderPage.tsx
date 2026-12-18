@@ -15,7 +15,8 @@ import {
   XCircle,
 } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
-import type { Build, Requirement } from '@shared/types'
+import type { Agent, Build, Requirement } from '@shared/types'
+import { getAgent } from '@/api/agents'
 import type { BuilderSelfTestData, DraftDiff } from '@/api/builder'
 import { getDesign, saveDesign, type DesignPayload, type DesignTest } from '@/api/design'
 import {
@@ -58,6 +59,8 @@ export function BuilderPage() {
   const isRealAgentId = Boolean(agentId && UUID_PATTERN.test(agentId))
 
   const [requirement, setRequirement] = useState<Requirement | null>(null)
+  const [agent, setAgent] = useState<Agent | null>(null)
+  const [agentLoaded, setAgentLoaded] = useState(false)
   const [requirementLoading, setRequirementLoading] = useState(true)
   const [requirementError, setRequirementError] = useState<string | null>(null)
   const [requirementNotice, setRequirementNotice] = useState<string | null>(
@@ -87,6 +90,7 @@ export function BuilderPage() {
   const [showPanels, setShowPanels] = useState(false)
   const [debugOpen, setDebugOpen] = useState(false)
   const [selfTest, setSelfTest] = useState<BuilderSelfTestData | null>(null)
+  const [selfTestUnseen, setSelfTestUnseen] = useState(false)
   const [testDialogOpen, setTestDialogOpen] = useState(false)
   const [savingTestCases, setSavingTestCases] = useState(false)
   const [testCasesError, setTestCasesError] = useState<string | null>(null)
@@ -154,6 +158,8 @@ export function BuilderPage() {
     setRuntimeDrawerOpen(false)
     setEnvDrawerOpen(false)
     setTasksReloadToken(0)
+    setSelfTest(null)
+    setSelfTestUnseen(false)
 
     return () => {
       invalidateRun()
@@ -161,12 +167,31 @@ export function BuilderPage() {
   }, [agentId])
 
   useEffect(() => {
+    setAgent(null)
+    setAgentLoaded(false)
+    if (!agentId || !isRealAgentId) return
+    let cancelled = false
+    getAgent(agentId)
+      .then((value) => {
+        if (!cancelled) setAgent(value)
+      })
+      .catch(() => {
+        if (!cancelled) setAgent(null)
+      })
+      .finally(() => {
+        if (!cancelled) setAgentLoaded(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [agentId, isRealAgentId])
+
+  useEffect(() => {
     if (!agentId) {
       setRequirementLoading(false)
       setRequirementError('缺少 Agent ID')
       return
     }
-
     let cancelled = false
     setRequirementLoading(true)
     setRequirementError(null)
@@ -486,6 +511,10 @@ export function BuilderPage() {
         ? 'warning'
         : 'success'
 
+  const agentName =
+    agent?.name?.trim() ||
+    (!isRealAgentId || agentLoaded ? '未命名 Agent' : '加载中…')
+
   return (
     <div className="flex h-full flex-col">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-neutral-800 px-4 py-2">
@@ -503,8 +532,11 @@ export function BuilderPage() {
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="truncate text-sm font-medium text-neutral-200">
-                未命名 Agent
+              <span
+                className="truncate text-sm font-medium text-neutral-200"
+                title={agent?.name?.trim() || undefined}
+              >
+                {agentName}
               </span>
               <Badge variant={statusVariant}>
                 {buildPhase === 'building' ? (
@@ -565,11 +597,25 @@ export function BuilderPage() {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setDebugOpen(true)}
-            title="直接试跑当前草稿，不需要发布"
+            onClick={() => {
+              setDebugOpen(true)
+              setSelfTestUnseen(false)
+            }}
+            title={
+              selfTestUnseen && !debugOpen
+                ? '直接试跑当前草稿，不需要发布（有新的 Builder 自测结果）'
+                : '直接试跑当前草稿，不需要发布'
+            }
+            className="relative"
           >
             <Bug className="size-3.5" />
             调试
+            {selfTestUnseen && !debugOpen ? (
+              <span
+                className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-emerald-400"
+                aria-label="有新的自测结果"
+              />
+            ) : null}
           </Button>
           <Button
             variant={showCode ? 'secondary' : 'outline'}
@@ -652,8 +698,9 @@ export function BuilderPage() {
             setTestDialogOpen(true)
           }}
           onSelfTest={(payload) => {
+            // Builder 在对话里自己跑自测脚本时只记录结果，不自动弹出调试抽屉
             setSelfTest(payload)
-            setDebugOpen(true)
+            setSelfTestUnseen(true)
           }}
           injectedMessage={chatInjection}
         />

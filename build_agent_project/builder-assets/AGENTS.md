@@ -291,6 +291,7 @@ EDGE_LABELS = {"agent->tools": "需要调用工具时", "agent->__end__": "可�
 ## 验证与证据（必须）
 
 - 只有本轮**实际执行**的命令和输出才能作为「通过」依据；没有执行就写「未验证」；
+- 默认用本地自检（`test` skill）取证；`platform_selftest.mjs` 只在用户明确要求测试时运行；
 - 验证写成：`验证：<命令> -> <关键结果>`；
 - 失败保留原始错误，不美化、不省略；
 - `design.json` 里 `implementation_map[].status = "done"` 必须带 `evidence`（命令 + 结果摘要）。
@@ -300,10 +301,12 @@ EDGE_LABELS = {"agent->tools": "需要调用工具时", "agent->__end__": "可�
 按 `skills/review-graph/SKILL.md` 逐项检查：节点职责、分支隔离、子图拆分、状态耦合、失败路径、可读性。
 发现「该拆没拆」时，**本轮直接拆**，不要留给下一次。
 
-### 平台自测（用户让你「自己测试」时必须做）
+### 平台自测（仅用户明确要求时才运行）
 
-- 用户说「你自己测一下 / 自己跑一下 / 测一下 / 调试一下」时，必须真实执行，不能只回复「已验证」；
-- 命令：`node scripts/platform_selftest.mjs --input "<从业务需求里取的一条输入>"`；
+- **只有用户明确要求测试时才运行**：用户说「你自己测一下 / 自己跑一下 / 测一下 / 调试一下 / 真实运行验证」时才执行，且必须真实执行，不能只回复「已验证」；
+- **用户没有明确要求测试时，禁止运行 `platform_selftest.mjs`**：它会 Build 草稿并起运行时，在平台侧是一次真实测试动作（用户可见），不能当成改完代码后的默认验证手段；
+- 普通改完代码后只做本地自检（读 `test` skill：import、`get_graph()`、`TOOLS`、本地 smoke），把本地自检结果写进「交付摘要」的验证行；
+- 用户要求自测时，命令：`node scripts/platform_selftest.mjs --input "<从业务需求里取的一条输入>"`；
 - 脚本会先把当前目录同步到平台草稿工作区，再 Build、起 draft 运行时、跑一条消息，
   打印 `thread / node / assistant / interrupt / done`；
 - 退出码 2 表示等人工审批：把审批问题原样告诉用户，不要自动批准；
@@ -332,7 +335,8 @@ EDGE_LABELS = {"agent->tools": "需要调用工具时", "agent->__end__": "可�
 
 - 代码可 import，`get_graph(xray=True)` 非空且节点/边符合预期；
 - `TOOLS` 可枚举，工具可单独 invoke；
-- 至少跑一个 smoke 或平台自测，并给出实际输出；
+- 至少跑一个本地 smoke / 本地自检（import、`get_graph()`、`TOOLS`）并给出实际输出；
+  平台自测 `platform_selftest.mjs` 只在用户明确要求测试时才运行；
 - 工作区 `AGENTS.md`、`design.json` 的 `implementation_map` 与场景状态已同步，
   节点/条件名称已写进 `NODE_LABELS` / `EDGE_LABELS`；
 - 没碰只读资产，没写死密钥，没有半成品。

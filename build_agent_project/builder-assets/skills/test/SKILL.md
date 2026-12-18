@@ -1,6 +1,6 @@
 ---
 name: test
-description: 当改完代码需要在本地跑最小自检（import、图结构、工具、图 JSON、无 key 场景）时使用；不新建 pytest，真实运行验证用 self-test。
+description: 当改完代码需要在本地跑最小自检（import、图结构、工具、图 JSON、无 key 场景）时使用；不新建 pytest，真实运行验证仅在用户要求时用 self-test。
 ---
 
 # test
@@ -59,7 +59,7 @@ env -u OLLAMA_API_KEY -u LLM_API_KEY -u LLM_BASE_URL -u LLM_PROVIDER \
 - 不要把数字当固定值：**先记录改动前基线，再对比改动后**。
 
 > 不要在工作区新建 `tests/` 或 pytest 文件（`tests/` 是平台注入的只读资产）。
-> 真实运行验证（Build + Aegra + SSE）用 `self-test`。
+> 真实运行验证（Build + Aegra + SSE）用 `self-test`，且仅在用户明确要求测试时才运行。
 
 ## 交付
 

@@ -38,6 +38,8 @@ export interface ChatState {
   lastSelfTest: BuilderSelfTestData | null
   stream: BuilderStream | null
   assistantId: string | null
+  /** 当前是否是在续接页面刷新前就已开始的后台轮次 */
+  following: boolean
 }
 
 const INITIAL_STATE: ChatState = {
@@ -54,6 +56,7 @@ const INITIAL_STATE: ChatState = {
   lastSelfTest: null,
   stream: null,
   assistantId: null,
+  following: false,
 }
 
 type Listener = () => void

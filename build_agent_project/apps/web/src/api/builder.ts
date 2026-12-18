@@ -76,6 +76,19 @@ export type BuilderStreamEvent =
       event: 'metadata'
       data: { message_id: string; user_message_id?: string; session_id: string }
     }
+  | {
+      event: 'snapshot'
+      data: {
+        message_id: string
+        user_message_id?: string
+        session_id: string
+        content: string
+        tools: BuilderToolData[]
+        cost: number
+        tokens: number
+        error: { code: string; message: string } | null
+      }
+    }
   | { event: 'text'; data: { delta: string } }
   | { event: 'tool'; data: BuilderToolData }
   | { event: 'self_test'; data: BuilderSelfTestData }
@@ -151,6 +164,21 @@ export function streamBuilderMessage(
       `/builder/sessions/${encodeURIComponent(sessionId)}/messages/stream`,
       { content, attachment_ids: attachmentIds },
       controller.signal,
+      'POST',
+    ),
+  }
+}
+
+/** 刷新/重连后接入会话中仍在进行的 Builder 流（先收到 snapshot 全量快照，再续传增量）。 */
+export function reattachBuilderStream(sessionId: string): BuilderStream {
+  const controller = new AbortController()
+  return {
+    cancel: () => controller.abort(),
+    events: openBuilderStream(
+      `/builder/sessions/${encodeURIComponent(sessionId)}/stream`,
+      undefined,
+      controller.signal,
+      'GET',
     ),
   }
 }
@@ -259,18 +287,17 @@ async function* openBuilderStream(
   path: string,
   body: unknown,
   signal: AbortSignal,
+  method: 'GET' | 'POST' = 'POST',
 ): AsyncGenerator<BuilderStreamEvent, void, unknown> {
-  const headers = new Headers({
-    Accept: 'text/event-stream',
-    'Content-Type': 'application/json',
-  })
+  const headers = new Headers({ Accept: 'text/event-stream' })
+  if (method === 'POST') headers.set('Content-Type', 'application/json')
   const token = getApiToken()
   if (token) headers.set('X-API-Key', token)
 
   const response = await fetch(`${BASE}${path}`, {
-    method: 'POST',
+    method,
     headers,
-    body: JSON.stringify(body),
+    ...(method === 'POST' ? { body: JSON.stringify(body) } : {}),
     signal,
   })
 

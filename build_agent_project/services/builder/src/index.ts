@@ -483,7 +483,7 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
           output: truncate(state.output),
           title: state.title,
         });
-        // Builder 跑平台自测脚本时，告知前端打开调试抽屉并展示实时结果
+        // Builder 跑平台自测脚本时，把实时结果同步给前端（仅记录，不自动弹调试抽屉）
         const command =
           state.input && typeof (state.input as Json).command === "string"
             ? String((state.input as Json).command)
