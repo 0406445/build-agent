@@ -13,18 +13,47 @@ from typing import Any
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.models.agent import AgentVersion
+from app.services.agent_image import image_ref, legacy_image_ref
 
 
 class ToolError(Exception):
     pass
 
 
+async def _run_quick(args: list[str], timeout: int) -> tuple[int, str]:
+    settings = get_settings()
+    proc = await asyncio.create_subprocess_exec(
+        settings.docker_bin,
+        *args,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        return 1, "timeout"
+    return proc.returncode or 0, out.decode(errors="replace")
+
+
 async def _docker_run(
-    version: AgentVersion, args: list[str], timeout: int, network: str | None = None
+    version: AgentVersion,
+    agent_slug: str,
+    args: list[str],
+    timeout: int,
+    network: str | None = None,
 ) -> tuple[int, str]:
     if version.image_digest is None:
         raise ToolError("version has no built image")
     settings = get_settings()
+    image = image_ref(agent_slug, version.number, version.id)
+    code, _ = await _run_quick(["image", "inspect", "-q", image], timeout=20)
+    if code != 0:
+        legacy = legacy_image_ref(version.id)
+        code, _ = await _run_quick(["image", "inspect", "-q", legacy], timeout=20)
+        if code == 0:
+            image = legacy
     cmd = [
         settings.docker_bin,
         "run",
@@ -36,7 +65,7 @@ async def _docker_run(
     ]
     if network:
         cmd += ["--network", network]
-    cmd += [f"agent-builder/agent:{version.id}", "python", "/app/.builder_meta.py", *args]
+    cmd += [image, "python", "/app/.builder_meta.py", *args]
 
     proc = await asyncio.create_subprocess_exec(
         *cmd,
@@ -52,8 +81,8 @@ async def _docker_run(
     return proc.returncode or 0, out.decode(errors="replace")
 
 
-async def list_tools(version: AgentVersion) -> list[dict[str, Any]]:
-    code, out = await _docker_run(version, ["tools"], timeout=30)
+async def list_tools(version: AgentVersion, agent_slug: str) -> list[dict[str, Any]]:
+    code, out = await _docker_run(version, agent_slug, ["tools"], timeout=30)
     if code != 0:
         raise ToolError(f"tools introspection failed: {out[-600:]}")
     try:
@@ -66,11 +95,16 @@ async def list_tools(version: AgentVersion) -> list[dict[str, Any]]:
 
 
 async def test_tool(
-    version: AgentVersion, tool: str, args: dict[str, Any]
+    version: AgentVersion,
+    agent_slug: str,
+    tool: str,
+    args: dict[str, Any],
 ) -> dict[str, Any]:
     started = time.monotonic()
     request = json.dumps({"tool": tool, "args": args}, ensure_ascii=False)
-    code, out = await _docker_run(version, ["test", request], timeout=30, network="bridge")
+    code, out = await _docker_run(
+        version, agent_slug, ["test", request], timeout=30, network="bridge"
+    )
     latency = int((time.monotonic() - started) * 1000)
     payload: dict[str, Any]
     try:

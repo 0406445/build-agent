@@ -76,7 +76,7 @@ print('approved=', r.get('approved'))
 ```
 
 > 平台入口不绑 saver，所以本地 smoke 必须用上面的 `local`（带 `InMemorySaver`）；
-> 真实运行时行为用 `self-test` 验证。
+> 单个功能/节点直接在本地测试；只有完整 Agent 真实运行时行为才在用户明确要求时用 `self-test` 验证。
 
 ## 常见错误
 

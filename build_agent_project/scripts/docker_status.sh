@@ -85,7 +85,7 @@ show_containers() {
 }
 
 show_images() {
-  echo "== Agent 版本镜像 (agent-builder/agent:<version-id>) =="
+  echo "== Agent 版本镜像 (agent-builder/agent:<agent-slug>-v<number>-<short-id>) =="
   out="$("$docker_bin" images "agent-builder/agent" \
     --format 'table {{.Repository}}:{{.Tag}}\t{{.Size}}\t{{.CreatedSince}}')"
   if [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" -le 1 ]; then

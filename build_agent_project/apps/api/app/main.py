@@ -50,8 +50,12 @@ async def _image_gc_loop() -> None:
             await reap_idle_draft_runtimes()
             async with SessionLocal() as session:
                 result = await prune_agent_images(session)
-            if result["removed"]:
-                logger.info("pruned %s old agent image(s)", result["removed"])
+            if result["removed"] or result.get("retagged"):
+                logger.info(
+                    "pruned %s old agent image(s), retagged %s legacy image(s)",
+                    result["removed"],
+                    result.get("retagged", 0),
+                )
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 - 回收失败不应影响 API 主进程

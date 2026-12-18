@@ -23,6 +23,7 @@ from app.core.config import get_settings
 from app.core.errors import AppError
 from app.models.agent import Agent, AgentVersion
 from app.models.runtime import RuntimeInstance
+from app.services.agent_image import image_ref, legacy_image_ref
 
 INTERNAL_PORT = 2026
 ACTIVE_RUNTIME_STATUSES = ("starting", "ready", "unhealthy")
@@ -418,7 +419,16 @@ async def _start_runtime(
         args += ["--network", settings.aegra_docker_network]
     for key, value in env.items():
         args += ["-e", f"{key}={value}"]
-    args += [f"agent-builder/agent:{version.id}", "aegra", "serve"]
+
+    # 新镜像使用可读 tag；兼容尚未迁移的旧 UUID tag 镜像
+    image = image_ref(agent.slug if agent is not None else "agent", version.number, version.id)
+    code, _ = await _docker("image", "inspect", "-q", image, timeout=20)
+    if code != 0:
+        legacy = legacy_image_ref(version.id)
+        code, _ = await _docker("image", "inspect", "-q", legacy, timeout=20)
+        if code == 0:
+            image = legacy
+    args += [image, "aegra", "serve"]
 
     code, out = await _docker(*args, timeout=120)
     if code != 0:

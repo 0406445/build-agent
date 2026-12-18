@@ -21,8 +21,11 @@ router = APIRouter(tags=["tools"])
 Session = Annotated[AsyncSession, Depends(get_session)]
 
 
-async def _release_version(session: AsyncSession, agent_id: uuid.UUID) -> AgentVersion:
-    if await session.get(Agent, agent_id) is None:
+async def _release_context(
+    session: AsyncSession, agent_id: uuid.UUID
+) -> tuple[Agent, AgentVersion]:
+    agent = await session.get(Agent, agent_id)
+    if agent is None:
         raise AppError("NOT_FOUND", f"agent {agent_id} not found", status_code=404)
     release = await session.scalar(
         select(Release).where(Release.agent_id == agent_id, Release.active.is_(True))
@@ -36,14 +39,14 @@ async def _release_version(session: AsyncSession, agent_id: uuid.UUID) -> AgentV
     version = await session.get(AgentVersion, release.agent_version_id)
     if version is None:
         raise AppError("NOT_FOUND", "active release version not found", status_code=404)
-    return version
+    return agent, version
 
 
 @router.get("/agents/{agent_id}/tools", response_model=list[ToolInfoOut])
 async def get_tools(agent_id: uuid.UUID, session: Session) -> list[ToolInfoOut]:
-    version = await _release_version(session, agent_id)
+    agent, version = await _release_context(session, agent_id)
     try:
-        payload = await list_tools(version)
+        payload = await list_tools(version, agent.slug)
     except ToolError as exc:
         raise ensure_tools_error(exc) from exc
     return [ToolInfoOut(**item) for item in payload]
@@ -53,9 +56,9 @@ async def get_tools(agent_id: uuid.UUID, session: Session) -> list[ToolInfoOut]:
 async def run_tool_test(
     agent_id: uuid.UUID, payload: ToolTestRequest, session: Session
 ) -> ToolTestResult:
-    version = await _release_version(session, agent_id)
+    agent, version = await _release_context(session, agent_id)
     try:
-        result = await test_tool(version, payload.tool, payload.args)
+        result = await test_tool(version, agent.slug, payload.tool, payload.args)
     except ToolError as exc:
         raise ensure_tools_error(exc) from exc
     return ToolTestResult(**result)

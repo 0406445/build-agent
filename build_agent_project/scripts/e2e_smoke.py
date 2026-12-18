@@ -158,11 +158,34 @@ class E2E:
                 check=False,
                 capture_output=True,
             )
-            subprocess.run(
-                ["docker", "rmi", "-f", f"agent-builder/agent:{version}"],
+            result = subprocess.run(
+                [
+                    "docker",
+                    "images",
+                    "-q",
+                    "--filter",
+                    f"label=com.agent-builder.version-id={version}",
+                ],
                 check=False,
                 capture_output=True,
+                text=True,
             )
+            image_ids = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+            if image_ids:
+                subprocess.run(
+                    ["docker", "rmi", "-f", *image_ids],
+                    check=False,
+                    capture_output=True,
+                )
+            for tag in (
+                f"agent-builder/agent:{version}",
+                f"builder-agent:{version}",
+            ):
+                subprocess.run(
+                    ["docker", "rmi", "-f", tag],
+                    check=False,
+                    capture_output=True,
+                )
 
 
 def main() -> int:

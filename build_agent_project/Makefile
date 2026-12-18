@@ -71,7 +71,7 @@ ps: ## 按分组查看容器（基础服务 / Agent 运行时）
 images: ## 按分组查看 Agent 版本镜像
 	bash scripts/docker_status.sh images
 
-KEEP ?= 3
+KEEP ?= 1
 
 images-gc: ## 按保留策略清理旧 draft 镜像（release/thread/runtime + 每个 Agent 最近 KEEP 个 draft）
 	cd apps/api && uv run python ../../scripts/gc_images.py --keep-drafts $(KEEP)

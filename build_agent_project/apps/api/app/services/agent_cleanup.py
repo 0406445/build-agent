@@ -103,6 +103,20 @@ async def cleanup_agent_resources(
                 code, _ = await _cmd(docker, "rm", "-f", name, timeout=60)
                 if code == 0:
                     removed_containers += 1
+        # 按构建时打的 version-id label 找镜像，兼容可读 tag / 旧 UUID tag
+        code, out = await _cmd(
+            docker,
+            "images",
+            "-q",
+            "--filter",
+            f"label=com.agent-builder.version-id={version_id}",
+            timeout=60,
+        )
+        image_ids = sorted({item.strip() for item in out.splitlines() if item.strip()})
+        if code == 0 and image_ids:
+            code, _ = await _cmd(docker, "rmi", "-f", *image_ids, timeout=120)
+            if code == 0:
+                removed_images += len(image_ids)
         for image in (
             f"agent-builder/agent:{version_id}",
             f"builder-agent:{version_id}",  # 改名前存量

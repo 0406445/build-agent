@@ -69,6 +69,7 @@ export interface BuilderDoneData {
   code_changed?: boolean
   files?: DraftDiffFile[]
   error?: string | null
+  completed_at?: string
 }
 
 export type BuilderStreamEvent =

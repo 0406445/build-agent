@@ -20,8 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.db.session import SessionLocal
-from app.models.agent import AgentVersion, Draft
+from app.models.agent import Agent, AgentVersion, Draft
 from app.models.build import Build, GraphSnapshot, WorkspaceSnapshot
+from app.services.agent_image import image_ref, image_tag
 from app.services.code_source import workspace_dir
 from app.services.design_review import review_design
 from app.services.graph_labeler import auto_label
@@ -272,9 +273,12 @@ async def run_build(build_id: uuid.UUID, version_id: uuid.UUID, agent_id: uuid.U
     async with SessionLocal() as session:
         build = await session.get(Build, build_id)
         version = await session.get(AgentVersion, version_id)
+        agent = await session.get(Agent, agent_id)
         draft = await session.scalar(select(Draft).where(Draft.agent_id == agent_id))
         if build is None or version is None or draft is None:
             return
+        agent_slug = agent.slug if agent is not None else "agent"
+        version_number = version.number
         workspace = workspace_dir(draft)
         requirement = dict(draft.requirement or {})
         design: dict[str, Any] | None = None
@@ -292,6 +296,7 @@ async def run_build(build_id: uuid.UUID, version_id: uuid.UUID, agent_id: uuid.U
 
     try:
         context = _prepare_context(workspace)
+        image_name = image_ref(agent_slug, version_number, version_id)
         log(f"$ docker build ({context})\n")
 
         code, output = await _run_command(
@@ -300,7 +305,7 @@ async def run_build(build_id: uuid.UUID, version_id: uuid.UUID, agent_id: uuid.U
                 "build",
                 "--progress=plain",
                 "-t",
-                f"agent-builder/agent:{version_id}",
+                image_name,
                 "--label",
                 "com.agent-builder.top=agent-builder",
                 "--label",
@@ -310,7 +315,13 @@ async def run_build(build_id: uuid.UUID, version_id: uuid.UUID, agent_id: uuid.U
                 "--label",
                 f"com.agent-builder.agent-id={agent_id}",
                 "--label",
+                f"com.agent-builder.agent-slug={agent_slug}",
+                "--label",
                 f"com.agent-builder.version-id={version_id}",
+                "--label",
+                f"com.agent-builder.version-number={version_number}",
+                "--label",
+                f"com.agent-builder.image-tag={image_tag(agent_slug, version_number, version_id)}",
                 "-f",
                 "Dockerfile",
                 ".",
@@ -330,7 +341,7 @@ async def run_build(build_id: uuid.UUID, version_id: uuid.UUID, agent_id: uuid.U
                 "inspect",
                 "-f",
                 "{{.Id}}",
-                f"agent-builder/agent:{version_id}",
+                image_name,
             ],
             timeout=30,
         )
@@ -354,7 +365,7 @@ async def run_build(build_id: uuid.UUID, version_id: uuid.UUID, agent_id: uuid.U
                 "256",
                 "-e",
                 "PYTHONUNBUFFERED=1",
-                f"agent-builder/agent:{version_id}",
+                image_name,
                 "python",
                 "/app/.builder_meta.py",
                 "graph",

@@ -6,7 +6,7 @@
     cd apps/api && uv run python ../../scripts/gc.py
 
 只清理：
-- agent-builder/agent:<version_id> 镜像（兼容旧 builder-agent:<id>）
+- agent-builder/agent:<agent-slug>-v<number>-<short-id> 镜像（兼容旧 UUID tag / builder-agent:<id>）
 - agent-builder-agents-{prod,draft}-<short> 容器（兼容旧 agent-builder-aegra-* / builder-aegra-*）
 - aegra_draft_<short> 数据库
 - workspaces/<agent_id> 目录
@@ -78,17 +78,36 @@ async def main(dry_run: bool) -> int:
     )
     if code == 0:
         all_tags = set(out.splitlines())
+        new_tags = sorted(
+            tag for tag in all_tags if tag.startswith("agent-builder/agent:")
+        )
+        label_version: dict[str, str] = {}
+        for tag in new_tags:
+            inspect_code, inspect_out = await _cmd(
+                settings.docker_bin,
+                "image",
+                "inspect",
+                "-f",
+                '{{index .Config.Labels "com.agent-builder.version-id"}}',
+                tag,
+            )
+            version_id = inspect_out.strip() if inspect_code == 0 else ""
+            if not version_id:
+                # 兼容未打 label 的历史 UUID tag
+                candidate = tag.split(":", 1)[1]
+                if candidate in valid_version_ids:
+                    version_id = candidate
+            label_version[tag] = version_id
+            if version_id not in valid_version_ids:
+                images.append(tag)
+        migrated_versions = {
+            vid for vid in label_version.values() if vid in valid_version_ids
+        }
         for line in all_tags:
-            if line.startswith("agent-builder/agent:"):
+            if line.startswith("builder-agent:"):
                 version_id = line.split(":", 1)[1]
-                if version_id not in valid_version_ids:
-                    images.append(line)
-            elif line.startswith("builder-agent:"):
-                version_id = line.split(":", 1)[1]
-                # 旧命名：版本已删则清掉；版本仍在且已迁移出新 tag 则清掉旧 tag
-                if version_id not in valid_version_ids or (
-                    f"agent-builder/agent:{version_id}" in all_tags
-                ):
+                # 旧命名：版本已删，或已迁移出可读的 agent-builder/agent 镜像，则清掉旧 tag
+                if version_id not in valid_version_ids or version_id in migrated_versions:
                     images.append(line)
 
     containers: list[str] = []

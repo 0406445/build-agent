@@ -81,6 +81,17 @@ def test_task_board_contract() -> None:
     assert (ASSETS / "tools" / "platform_tasks.mjs").is_file()
 
 
+def test_single_feature_test_stays_local() -> None:
+    """单独测试功能不走平台自测/调试页，只有完整 Agent 端到端测试才用 self-test。"""
+    assert "单独测试某个功能" in AGENTS
+    assert "不要走平台自测" in AGENTS
+    self_test = _skill("self-test")
+    assert "完整 Agent" in self_test
+    assert "不要用本 skill" in self_test
+    test_skill = _skill("test")
+    assert "单独测试某个功能" in test_skill
+
+
 def test_context_recovery_contract() -> None:
     assert "上下文恢复" in AGENTS
     assert "design.json" in AGENTS

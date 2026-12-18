@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator
+from datetime import datetime, timezone
 from typing import Annotated, Any
 
 import httpx
@@ -18,12 +20,27 @@ from app.core.config import get_settings
 from app.core.errors import AppError
 from app.db.session import get_session
 from app.models.agent import Agent, AgentVersion
-from app.schemas.debug import DebugResumeRequest, DebugRunRequest
+from app.schemas.debug import (
+    DebugResumeRequest,
+    DebugRunRequest,
+    SelfTestEventsIn,
+)
 from app.services.runtime_manager import start_runtime
 
 router = APIRouter(tags=["debug"])
 
 Session = Annotated[AsyncSession, Depends(get_session)]
+
+# Builder 自测上报的结构化 SSE 事件（按 agent 保留最近几次，供调试抽屉读取）。
+# 单进程内存存储即可满足当前控制面形态；刷新页面不会丢，进程重启后回退为空。
+_SELFTEST_RUNS: dict[str, list[dict[str, Any]]] = {}
+_SELFTEST_LOCK = asyncio.Lock()
+_MAX_SELFTEST_RUNS = 5
+_MAX_SELFTEST_EVENTS = 6000
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 async def _resolve_version(
@@ -102,6 +119,61 @@ def _parse(raw: str) -> Any:
         return json.loads(raw)
     except json.JSONDecodeError:
         return {}
+
+
+@router.post("/agents/{agent_id}/debug/selftest/events")
+async def record_selftest_events(
+    agent_id: uuid.UUID, payload: SelfTestEventsIn
+) -> dict[str, Any]:
+    """Builder 自测脚本上报真实 Aegra SSE 事件（结构化，不再解析 shell stdout）。"""
+    key = str(agent_id)
+    async with _SELFTEST_LOCK:
+        runs = _SELFTEST_RUNS.setdefault(key, [])
+        run_id = payload.run_id or (runs[-1]["id"] if runs else str(uuid.uuid4()))
+        run = next((item for item in reversed(runs) if item["id"] == run_id), None)
+        if run is None:
+            run = {
+                "id": run_id,
+                "agent_id": key,
+                "input": payload.input or "",
+                "version_id": payload.version_id,
+                "status": payload.status or "running",
+                "thread_id": None,
+                "interrupted": False,
+                "error": None,
+                "started_at": _now_iso(),
+                "updated_at": _now_iso(),
+                "events": [],
+            }
+            runs.append(run)
+            if len(runs) > _MAX_SELFTEST_RUNS:
+                del runs[: len(runs) - _MAX_SELFTEST_RUNS]
+        if payload.input is not None:
+            run["input"] = payload.input
+        if payload.version_id is not None:
+            run["version_id"] = payload.version_id
+        if payload.status is not None:
+            run["status"] = payload.status
+        if payload.thread_id is not None:
+            run["thread_id"] = payload.thread_id
+        if payload.interrupted is not None:
+            run["interrupted"] = bool(payload.interrupted)
+        if payload.error is not None:
+            run["error"] = payload.error
+        if payload.events:
+            run["events"].extend(item.model_dump() for item in payload.events)
+            if len(run["events"]) > _MAX_SELFTEST_EVENTS:
+                del run["events"][: len(run["events"]) - _MAX_SELFTEST_EVENTS]
+        run["updated_at"] = _now_iso()
+        return {"ok": True, "run_id": run["id"], "events": len(run["events"])}
+
+
+@router.get("/agents/{agent_id}/debug/selftest/latest")
+async def latest_selftest(agent_id: uuid.UUID) -> dict[str, Any]:
+    async with _SELFTEST_LOCK:
+        runs = _SELFTEST_RUNS.get(str(agent_id)) or []
+        run = runs[-1] if runs else None
+        return {"run": run}
 
 
 @router.post("/agents/{agent_id}/debug/runs/stream")

@@ -111,7 +111,7 @@ class ActiveBuilderRun:
 _ACTIVE_RUNS: dict[str, ActiveBuilderRun] = {}
 
 
-async def _flush_run(run: ActiveBuilderRun) -> None:
+async def _flush_run(run: ActiveBuilderRun, *, finished: bool = False) -> None:
     """把当前已生成的内容增量写库，保证刷新/断线后历史里能看到进度。"""
     run.last_flush = time.monotonic()
     async with SessionLocal() as db:
@@ -120,6 +120,8 @@ async def _flush_run(run: ActiveBuilderRun) -> None:
             return
         message.content = run.content()
         message.tool_calls = run.payload()
+        if finished:
+            message.created_at = datetime.now(UTC)
         await db.commit()
 
 
@@ -207,6 +209,7 @@ async def _run_builder_turn(
             except json.JSONDecodeError:
                 design = None
 
+        completed_at = datetime.now(UTC)
         try:
             async with SessionLocal() as db:
                 current = await db.get(BuilderSession, uuid.UUID(run.session_id))
@@ -215,7 +218,7 @@ async def _run_builder_turn(
                     if external:
                         current.external_session_id = external
                     current.progress = _extract_progress(run.content(), diff["files"])
-                    current.updated_at = datetime.now(UTC)
+                    current.updated_at = completed_at
                     message = await db.get(BuilderMessage, uuid.UUID(run.assistant_id))
                     if message is None:
                         message = BuilderMessage(
@@ -226,6 +229,9 @@ async def _run_builder_turn(
                         db.add(message)
                     message.content = run.content()
                     message.tool_calls = run.payload()
+                    # 占位消息和用户消息是同一事务插入的，created_at 相同；
+                    # 完成时改为实际回复时间，避免用户与 Builder 显示同一时间戳。
+                    message.created_at = completed_at
                     if turn_commit:
                         db.add(
                             WorkspaceSnapshot(
@@ -257,6 +263,7 @@ async def _run_builder_turn(
                 "diff": diff,
                 "code_changed": bool(turn_commit),
                 "error": run.error,
+                "completed_at": completed_at.isoformat(),
             },
         )
     except asyncio.CancelledError:
@@ -264,8 +271,9 @@ async def _run_builder_turn(
             "code": "INTERRUPTED",
             "message": "Builder 运行被中断",
         }
+        completed_at = datetime.now(UTC)
         try:
-            await asyncio.shield(_flush_run(run))
+            await asyncio.shield(_flush_run(run, finished=True))
         except Exception:  # noqa: BLE001
             pass
         run.publish("error", run.error)
@@ -278,6 +286,7 @@ async def _run_builder_turn(
                 "diff": {"patch": "", "files": []},
                 "code_changed": False,
                 "error": run.error,
+                "completed_at": completed_at.isoformat(),
             },
         )
         raise

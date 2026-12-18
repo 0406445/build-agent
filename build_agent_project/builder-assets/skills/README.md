@@ -17,8 +17,8 @@
 | `create-agent` | 新建子 Agent 模块，让主模块通过子图/工具调用（多 Agent 协作） |
 | `split-graph` | 主图过大或用户明确要求拆分时，拆分子图/子模块 |
 | `debug-build` | build / import / get_graph 失败时排查 |
-| `test` | 本地自检：import、图结构、工具、图 JSON |
-| `self-test` | 仅用户明确要求测试时：Build + 真实运行时跑一条消息 |
+| `test` | 本地自检：import、图结构、工具、图 JSON；单独测某个功能/工具/节点直接本地跑命令（不 Build、不进调试页） |
+| `self-test` | 仅用户明确要求测试完整 Agent 端到端时：Build + 真实运行时跑一条消息（进入调试页） |
 | `publish` | 发布前检查（发布动作由用户在界面完成） |
 
 > 所有 skill 里的命令都在**当前工作区根目录**执行；不要 `cd` 到 `agent-template`。

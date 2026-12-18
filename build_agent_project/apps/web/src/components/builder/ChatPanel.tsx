@@ -288,11 +288,14 @@ export function ChatPanel({
         store.set({ lastDiff: diff })
         if (data?.error) store.set({ streamError: data.error })
         const currentAssistantId = store.getSnapshot().assistantId
-        if (currentAssistantId && data?.code_changed) {
+        if (currentAssistantId) {
+          const completedAt = data?.completed_at ?? new Date().toISOString()
+          const codeChanged = Boolean(data?.code_changed)
           store.updateMessages((prev) =>
             updateMessage(prev, currentAssistantId, (message) => ({
               ...message,
-              codeChanged: true,
+              createdAt: completedAt,
+              ...(codeChanged ? { codeChanged: true } : {}),
             })),
           )
         }
@@ -939,16 +942,11 @@ function MessageItem({
           )}
         >
           <span>{isUser ? '你' : 'Builder'}</span>
-          {message.createdAt ? (
-            <span
-              className={cn(
-                'font-mono font-normal',
-                isUser ? 'text-neutral-500' : 'text-neutral-600',
-              )}
-            >
-              {formatMessageTime(message.createdAt)}
-            </span>
-          ) : null}
+          <MessageTime
+            value={message.createdAt}
+            streaming={Boolean(message.streaming) && !isUser}
+            isUser={isUser}
+          />
         </div>
 
         {message.attachments && message.attachments.length > 0 ? (
@@ -994,8 +992,11 @@ function MessageItem({
         ) : null}
 
         {message.usage ? (
-          <p className="mt-1.5 border-t border-neutral-800 pt-1.5 font-mono text-[10px] text-neutral-600">
-            {formatCost(message.usage.cost)} · {message.usage.tokens ?? '—'} tokens
+          <p
+            className="mt-1.5 border-t border-neutral-800 pt-1.5 font-mono text-[10px] text-neutral-600"
+            title="成本来自 OpenCode step_finish 事件的估算值；tokens 为各模型步骤输出 tokens 合计（不含输入与缓存 tokens）。"
+          >
+            {formatCost(message.usage.cost)} · 输出 {message.usage.tokens ?? '—'} tokens
           </p>
         ) : null}
 
@@ -1144,17 +1145,85 @@ function ToolPayload({ label, value }: { label: string; value: unknown }) {
   )
 }
 
+function MessageTime({
+  value,
+  streaming,
+  isUser,
+}: {
+  value?: string
+  streaming?: boolean
+  isUser?: boolean
+}) {
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (!streaming) return
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [streaming, value])
+
+  if (!value) return null
+  const colorClass = isUser ? 'text-neutral-500' : 'text-neutral-600'
+
+  if (!streaming) {
+    return (
+      <span className={cn('font-mono font-normal', colorClass)}>
+        {formatMessageTime(value)}
+      </span>
+    )
+  }
+
+  return (
+    <span
+      className={cn('inline-flex items-center gap-1 font-mono font-normal', colorClass)}
+      title={`开始于 ${formatMessageTime(value)}`}
+    >
+      <span>{formatMessageTime(value)}</span>
+      <span className="text-emerald-400/80">
+        · 已运行 {formatElapsed(value, now)}
+      </span>
+    </span>
+  )
+}
+
+function formatElapsed(startValue: string | undefined, nowMs: number): string {
+  if (!startValue) return '00:00'
+  const start = new Date(startValue).getTime()
+  if (Number.isNaN(start)) return '00:00'
+  const totalSeconds = Math.max(0, Math.floor((nowMs - start) / 1000))
+  const hours = Math.floor(totalSeconds / 3600)
+  const minutes = Math.floor((totalSeconds % 3600) / 60)
+  const seconds = totalSeconds % 60
+  const pad = (value: number) => String(value).padStart(2, '0')
+  if (hours > 0) return `${hours}:${pad(minutes)}:${pad(seconds)}`
+  return `${pad(minutes)}:${pad(seconds)}`
+}
+
 function StreamingBubble() {
+  const [startedAt] = useState(() => new Date().toISOString())
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+
   return (
     <div className="flex gap-2.5" role="status" aria-live="polite">
       <div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-neutral-800 bg-neutral-900">
         <Bot className="size-3.5 text-emerald-400" />
       </div>
       <div className="rounded-lg border border-neutral-800 bg-neutral-900 px-3 py-2">
-        <p className="mb-0.5 text-[10px] font-medium text-neutral-500">Builder</p>
+        <p className="mb-0.5 flex items-center gap-1.5 text-[10px] font-medium text-neutral-500">
+          <span>Builder</span>
+          <span className="font-mono font-normal text-neutral-600">
+            {formatMessageTime(startedAt)}
+          </span>
+        </p>
         <p className="flex items-center gap-1.5 text-xs text-neutral-400">
           <span className="inline-block h-3.5 w-1.5 animate-pulse bg-neutral-400" />
-          正在处理…
+          正在处理… · 已运行 {formatElapsed(startedAt, now)}
         </p>
       </div>
     </div>
@@ -1337,8 +1406,8 @@ function isDefaultSessionTitle(title: string): boolean {
 }
 
 function formatCost(cost: number | null): string {
-  if (cost === null) return 'cost —'
-  return `cost $${cost.toFixed(6)}`
+  if (cost === null) return '估算 cost —'
+  return `估算 cost $${cost.toFixed(6)}`
 }
 
 function stringifyToolPayload(value: unknown): string {

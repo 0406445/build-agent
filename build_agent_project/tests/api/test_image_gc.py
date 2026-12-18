@@ -13,6 +13,7 @@ from app.models import (
     ThreadMap,
 )
 from app.services import image_gc
+from app.services.agent_image import image_ref, legacy_image_ref
 
 
 async def _make_agent(db, name: str) -> Agent:
@@ -41,19 +42,24 @@ async def _make_version(
     return version
 
 
-def _patch_docker(monkeypatch, tags: list[str]) -> list[str]:
-    removed: list[str] = []
+def _patch_docker(monkeypatch, tags: list[str]) -> dict[str, list]:
+    calls: dict[str, list] = {"rmi": [], "tag": []}
 
     async def _fake(*args, timeout: int = 120):
         if args and args[0] == "images":
             return 0, "\n".join(tags)
         if args and args[0] == "rmi":
-            removed.append(args[1])
+            calls["rmi"].append(args[1])
             return 0, ""
+        if args and args[0] == "tag":
+            calls["tag"].append((args[1], args[2]))
+            return 0, ""
+        if args and args[0] == "image":
+            return 1, "no such image"
         return 1, "unexpected docker command"
 
     monkeypatch.setattr(image_gc, "_docker", _fake)
-    return removed
+    return calls
 
 
 async def test_prune_keeps_referenced_and_latest_draft_images(db, monkeypatch):
@@ -88,28 +94,32 @@ async def test_prune_keeps_referenced_and_latest_draft_images(db, monkeypatch):
     )
     await db.commit()
 
-    orphan_id = str(uuid.uuid4())
-    tags = [f"agent-builder/agent:{version.id}" for version in versions]
-    tags.append(f"agent-builder/agent:{orphan_id}")
-    removed = _patch_docker(monkeypatch, tags)
+    tags = [
+        image_ref(agent.slug, version.number, version.id) for version in versions
+    ]
+    tags.append("agent-builder/agent:ghost-v99-deadbeef")
+    calls = _patch_docker(monkeypatch, tags)
 
     result = await image_gc.prune_agent_images(db, keep_drafts=1)
 
     remove_tags = {item["tag"] for item in result["to_remove"]}
     assert remove_tags == {
-        f"agent-builder/agent:{old_draft.id}",
-        f"agent-builder/agent:{orphan_id}",
+        image_ref(agent.slug, old_draft.number, old_draft.id),
+        "agent-builder/agent:ghost-v99-deadbeef",
     }
-    assert set(removed) == remove_tags
+    assert set(calls["rmi"]) == remove_tags
     assert result["removed"] == 2
     assert result["keep"]["draft"] == 1
     assert result["keep"]["release"] == 1
     assert result["keep"]["thread"] == 1
     assert result["keep"]["runtime"] == 1
-    assert f"agent-builder/agent:{latest_draft.id}" not in remove_tags
+    assert (
+        image_ref(agent.slug, latest_draft.number, latest_draft.id)
+        not in remove_tags
+    )
 
 
-async def test_prune_dry_run_does_not_remove(db, monkeypatch):
+async def test_prune_dry_run_does_not_change_docker(db, monkeypatch):
     base = datetime(2026, 1, 1, tzinfo=timezone.utc)
     agent = await _make_agent(db, "dry-run-agent")
     v1 = await _make_version(db, agent, 1, base)
@@ -117,15 +127,36 @@ async def test_prune_dry_run_does_not_remove(db, monkeypatch):
     await db.commit()
 
     tags = [
-        f"agent-builder/agent:{v1.id}",
-        f"agent-builder/agent:{v2.id}",
+        image_ref(agent.slug, v1.number, v1.id),
+        image_ref(agent.slug, v2.number, v2.id),
     ]
-    removed = _patch_docker(monkeypatch, tags)
+    calls = _patch_docker(monkeypatch, tags)
 
     result = await image_gc.prune_agent_images(db, keep_drafts=1, dry_run=True)
 
     assert [item["tag"] for item in result["to_remove"]] == [
-        f"agent-builder/agent:{v1.id}"
+        image_ref(agent.slug, v1.number, v1.id)
     ]
     assert result["removed"] == 0
-    assert removed == []
+    assert calls["rmi"] == []
+    assert calls["tag"] == []
+
+
+async def test_prune_retags_legacy_uuid_image_to_readable_tag(db, monkeypatch):
+    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    agent = await _make_agent(db, "legacy-agent")
+    version = await _make_version(db, agent, 7, base)
+    await db.commit()
+
+    legacy = legacy_image_ref(version.id)
+    expected = image_ref(agent.slug, version.number, version.id)
+    calls = _patch_docker(monkeypatch, [legacy])
+
+    result = await image_gc.prune_agent_images(db, keep_drafts=1)
+
+    assert result["to_retag"][0]["from"] == legacy
+    assert result["to_retag"][0]["to"] == expected
+    assert calls["tag"] == [(legacy, expected)]
+    assert calls["rmi"] == [legacy]
+    assert result["retagged"] == 1
+    assert result["removed"] == 0

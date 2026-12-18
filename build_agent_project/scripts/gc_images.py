@@ -45,12 +45,14 @@ async def main(dry_run: bool, keep_drafts: int) -> int:
     print(f"to remove: {len(result['to_remove'])}")
     for item in result["to_remove"]:
         print(f"  {item['tag']}  agent={item['agent']}  {item['reason']}")
+    for item in result.get("to_retag", []):
+        print(f"  retag {item['from']} -> {item['to']}  agent={item['agent']}")
     for item in result["skipped"]:
         print(f"  skip {item['tag']}: {item['error']}")
     if dry_run:
-        print("dry-run: nothing removed")
+        print("dry-run: nothing changed")
     else:
-        print(f"removed: {result['removed']}")
+        print(f"removed: {result['removed']}, retagged: {result.get('retagged', 0)}")
     return 0
 
 
@@ -61,7 +63,7 @@ def _parse_args() -> argparse.Namespace:
         "--keep-drafts",
         type=int,
         default=None,
-        help="每个 Agent 保留的最新 draft 版本数（默认取 IMAGE_KEEP_DRAFTS，当前 3）",
+        help="每个 Agent 保留的最新 draft 版本数（默认取 IMAGE_KEEP_DRAFTS，当前 1）",
     )
     return parser.parse_args()
 

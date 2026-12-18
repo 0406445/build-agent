@@ -115,7 +115,8 @@ node scripts/platform_tasks.mjs remove <id>
 | 新建子 Agent、让主模块调用（多 Agent 协作） | `create-agent` |
 | 调试构建失败 | `debug-build` |
 | 本地自检（import / 图结构 / 工具） | `test` |
-| 用户让你自己测试 / 真实运行验证 | `self-test` |
+| 单独测试某个功能 / 工具 / 节点 / 解析逻辑 | `test`：直接本地跑针对性验证，不 Build、不进调试页 |
+| 测试完整 Agent 端到端 / 真实运行验收（用户明确要求） | `self-test`：Build + 运行时 + 调试页 |
 | 发布前检查 | `publish` |
 | HITL / 审批 | `add-hitl` |
 | 知识库检索（RAG） | `add-rag` |
@@ -288,7 +289,7 @@ EDGE_LABELS = {"agent->tools": "需要调用工具时", "agent->__end__": "可�
 ## 验证与证据（必须）
 
 - 只有本轮**实际执行**的命令和输出才能作为「通过」依据；没有执行就写「未验证」；
-- 默认用本地自检（`test` skill）取证；`platform_selftest.mjs` 只在用户明确要求测试时运行；
+- 默认用本地自检（`test` skill）取证；单独测某个功能直接在本地跑命令；只有测试**完整 Agent 端到端**且用户明确要求时才用 `platform_selftest.mjs`（会进入调试页）；
 - 验证写成：`验证：<命令> -> <关键结果>`；
 - 失败保留原始错误，不美化、不省略；
 - `design.json` 里 `implementation_map[].status = "done"` 必须带 `evidence`（命令 + 结果摘要）。
@@ -298,16 +299,23 @@ EDGE_LABELS = {"agent->tools": "需要调用工具时", "agent->__end__": "可�
 按 `skills/review-graph/SKILL.md` 逐项检查：节点职责、分支隔离、子图拆分、状态耦合、失败路径、可读性。
 发现「该拆没拆」时，**本轮直接拆**，不要留给下一次。
 
-### 平台自测（仅用户明确要求时才运行）
+### 测试：区分「单个功能」和「完整 Agent」
 
-- **只有用户明确要求测试时才运行**：用户说「你自己测一下 / 自己跑一下 / 测一下 / 调试一下 / 真实运行验证」时才执行，且必须真实执行，不能只回复「已验证」；
+- **单独测试某个功能 / 工具 / 节点 / 解析逻辑：直接本地测试，不要走平台自测**
+  - 例如用户说「测一下附件解析」「测试 WMS 判定」「验证这个工具」「跑一下这个节点」；
+  - 用 `test` skill 的方式在本地直接执行针对性命令：`uv run python -c "..."`、调用工具 `tool.invoke(...)`、直接调用节点/解析函数、小段 smoke 脚本；
+  - 把实际命令和输出写进「本轮总结」的验证行；
+  - **不要** Build、**不要**运行 `platform_selftest.mjs`、不要触发调试页 / `self_test` 事件。
+- **只有测试完整 Agent 端到端才用平台自测（会 Build + 起运行时 + 进入调试页）**：
+  - 仅当用户明确要求测试**整个 Agent** / 端到端验收 / 真实运行验证时才执行，例如「你自己测一下整个 Agent」「做一次真实运行验收」「端到端测一下」；
+  - 且必须真实执行，不能只回复「已验证」；
+  - 命令：`node scripts/platform_selftest.mjs --input "<从业务需求里取的一条输入>"`；
+  - 脚本会先把当前目录同步到平台草稿工作区，再 Build、起 draft 运行时、跑一条消息，
+    打印 `thread / node / assistant / interrupt / done`；
+  - 退出码 2 表示等人工审批：把审批问题原样告诉用户，不要自动批准；
+  - 自测通过后，把关键输出写进「本轮总结」的验证行。
 - **用户没有明确要求测试时，禁止运行 `platform_selftest.mjs`**：它会 Build 草稿并起运行时，在平台侧是一次真实测试动作（用户可见），不能当成改完代码后的默认验证手段；
-- 普通改完代码后只做本地自检（读 `test` skill：import、`get_graph()`、`TOOLS`、本地 smoke），把本地自检结果写进「本轮总结」的验证行；
-- 用户要求自测时，命令：`node scripts/platform_selftest.mjs --input "<从业务需求里取的一条输入>"`；
-- 脚本会先把当前目录同步到平台草稿工作区，再 Build、起 draft 运行时、跑一条消息，
-  打印 `thread / node / assistant / interrupt / done`；
-- 退出码 2 表示等人工审批：把审批问题原样告诉用户，不要自动批准；
-- 自测通过后，把关键输出写进「本轮总结」的验证行。
+- 普通改完代码后只做本地自检（读 `test` skill：import、`get_graph()`、`TOOLS`、本地 smoke），把本地自检结果写进「本轮总结」的验证行。
 
 ## 本轮总结（每次修改完都必须写）
 

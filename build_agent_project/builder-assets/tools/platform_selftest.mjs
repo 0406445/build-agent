@@ -19,6 +19,7 @@
  * 退出码：0 成功 / 2 等待人工审批 / 1 失败
  */
 
+import { randomUUID } from "node:crypto";
 import { cp, mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import process from "node:process";
@@ -90,6 +91,58 @@ async function request(path, init = {}) {
 function fail(message) {
   console.error(`self-test failed: ${message}`);
   process.exit(1);
+}
+
+// 把真实 Aegra SSE 事件结构化上报给控制面，调试页直接按事件渲染时间线。
+// 这样即使 Builder 用 > log / background / grep 包装命令，也不会丢失执行过程。
+const SELFTEST_RUN_ID = randomUUID();
+let selftestInput = "";
+let selftestVersion = "";
+let selftestStatus = "running";
+let selftestThread = "";
+let selftestInterrupted = false;
+let selftestError = "";
+let selftestPending = [];
+let selftestTimer = null;
+let selftestPostChain = Promise.resolve();
+
+function scheduleSelftestFlush() {
+  if (selftestTimer) return;
+  selftestTimer = setTimeout(() => {
+    selftestTimer = null;
+    void flushSelftest();
+  }, 300);
+}
+
+function flushSelftest(extra = {}) {
+  if (selftestTimer) {
+    clearTimeout(selftestTimer);
+    selftestTimer = null;
+  }
+  const batch = selftestPending.splice(0);
+  const body = {
+    run_id: SELFTEST_RUN_ID,
+    input: selftestInput || undefined,
+    version_id: selftestVersion || undefined,
+    status: selftestStatus,
+    thread_id: selftestThread || undefined,
+    interrupted: selftestInterrupted,
+    error: selftestError || undefined,
+    events: batch,
+    ...extra,
+  };
+  selftestPostChain = selftestPostChain.then(async () => {
+    try {
+      await fetch(`${BASE}/agents/${AGENT_ID}/debug/selftest/events`, {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify(body),
+      });
+    } catch {
+      /* 老版本控制面没有该接口时静默忽略，不影响自测本身 */
+    }
+  });
+  return selftestPostChain;
 }
 
 const SKIP = new Set([
@@ -184,6 +237,7 @@ async function buildDraft() {
 }
 
 async function stream(path, body) {
+  const startedAt = Date.now();
   const response = await fetch(`${BASE}${path}`, {
     method: "POST",
     headers: { ...headers(), accept: "text/event-stream" },
@@ -191,7 +245,16 @@ async function stream(path, body) {
   });
   if (!response.ok || !response.body) {
     const text = await response.text();
-    fail(`stream rejected: ${response.status} ${text.slice(0, 500)}`);
+    const message = `stream rejected: ${response.status} ${text.slice(0, 500)}`;
+    selftestStatus = "error";
+    selftestError = message;
+    selftestPending.push({
+      at: Date.now() - startedAt,
+      event: "error",
+      data: { code: "STREAM_REJECTED", message },
+    });
+    await flushSelftest({ status: "error", error: message });
+    fail(message);
   }
 
   const decoder = new TextDecoder();
@@ -202,8 +265,13 @@ async function stream(path, body) {
   let interrupted = false;
 
   const emit = (name, data) => {
+    if (name) {
+      selftestPending.push({ at: Date.now() - startedAt, event: name, data });
+      scheduleSelftestFlush();
+    }
     if (name === "metadata") {
       threadId = data.thread_id ?? threadId;
+      selftestThread = threadId || selftestThread;
       if (threadId) console.log(`thread: ${threadId}`);
       return;
     }
@@ -224,6 +292,7 @@ async function stream(path, body) {
       const list = data.__interrupt__;
       if (Array.isArray(list) && list.length > 0) {
         interrupted = true;
+        selftestInterrupted = true;
         const first = list[0];
         const value = first && typeof first === "object" && "value" in first ? first.value : first;
         console.log(`interrupt: ${JSON.stringify(value)}`);
@@ -231,7 +300,8 @@ async function stream(path, body) {
       return;
     }
     if (name === "error") {
-      console.error(`error: ${JSON.stringify(data).slice(0, 800)}`);
+      selftestError = JSON.stringify(data).slice(0, 800);
+      console.error(`error: ${selftestError}`);
       return;
     }
     if (name === "done") {
@@ -262,6 +332,14 @@ async function stream(path, body) {
     }
   }
 
+  selftestStatus = interrupted ? "interrupted" : status;
+  selftestInterrupted = interrupted;
+  selftestThread = threadId || selftestThread;
+  await flushSelftest({
+    status: selftestStatus,
+    interrupted,
+    thread_id: selftestThread || undefined,
+  });
   return { threadId, status, interrupted };
 }
 
@@ -275,8 +353,15 @@ async function main() {
   if (options.build && !versionId) {
     versionId = await buildDraft();
   }
+  selftestVersion = versionId || "";
+
   if (options.resume !== undefined) {
     if (!options.thread) fail("--thread is required with --resume");
+    selftestInput = `resume: ${JSON.stringify(options.resume)}`;
+    selftestStatus = "running";
+    selftestInterrupted = false;
+    selftestError = "";
+    await flushSelftest();
     console.log(`resume: thread=${options.thread}`);
     const result = await stream(`/agents/${AGENT_ID}/debug/threads/${options.thread}/resume/stream`, {
       resume: options.resume,
@@ -286,6 +371,11 @@ async function main() {
   }
 
   if (!options.input.trim()) fail("--input is required");
+  selftestInput = options.input;
+  selftestStatus = "running";
+  selftestInterrupted = false;
+  selftestError = "";
+  await flushSelftest();
   console.log(`input: ${options.input}`);
   const result = await stream(`/agents/${AGENT_ID}/debug/runs/stream`, {
     input: { messages: [{ role: "user", content: options.input }] },

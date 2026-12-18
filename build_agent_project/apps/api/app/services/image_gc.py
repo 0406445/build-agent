@@ -8,6 +8,9 @@
 删除：
 - 其它旧 draft 版本镜像；
 - 版本已删除的孤儿镜像。
+
+另外会把历史 UUID tag 的保留镜像自动重标成可读 tag：
+    agent-builder/agent:<agent-slug>-v<number>-<short-id>
 """
 
 from __future__ import annotations
@@ -22,8 +25,8 @@ from app.core.config import get_settings
 from app.models.agent import Agent, AgentVersion
 from app.models.release import Release
 from app.models.runtime import RuntimeInstance, ThreadMap
+from app.services.agent_image import REPO, image_ref, legacy_image_ref
 
-REPO = "agent-builder/agent"
 ACTIVE_RUNTIME_STATUSES = ("starting", "ready", "unhealthy")
 
 _IMAGE_GC_LOCK = asyncio.Lock()
@@ -52,11 +55,36 @@ async def prune_agent_images(
     keep_drafts: int | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """按保留策略清理 `agent-builder/agent:<version_id>` 镜像。"""
+    """按保留策略清理 Agent 版本镜像，并迁移旧 UUID tag 为可读 tag。"""
     async with _IMAGE_GC_LOCK:
         return await _prune_agent_images(
             session, keep_drafts=keep_drafts, dry_run=dry_run
         )
+
+
+async def _resolve_version_id(
+    tag: str,
+    expected_refs: dict[str, str],
+    legacy_refs: dict[str, str],
+    known_versions: set[str],
+) -> str | None:
+    if tag in expected_refs:
+        return expected_refs[tag]
+    if tag in legacy_refs:
+        return legacy_refs[tag]
+    code, out = await _docker(
+        "image",
+        "inspect",
+        "-f",
+        '{{index .Config.Labels "com.agent-builder.version-id"}}',
+        tag,
+        timeout=30,
+    )
+    if code == 0:
+        version_id = out.strip()
+        if version_id in known_versions:
+            return version_id
+    return None
 
 
 async def _prune_agent_images(
@@ -84,10 +112,9 @@ async def _prune_agent_images(
         for line in out.splitlines()
         if line.strip().startswith(f"{REPO}:")
     )
-    tag_version_ids = {tag.split(":", 1)[1] for tag in tags}
 
     agents = {
-        str(row.id): row.slug
+        str(row.id): row
         for row in (await session.scalars(select(Agent))).all()
     }
     versions = {
@@ -115,12 +142,31 @@ async def _prune_agent_images(
         ).all()
     }
 
+    expected_refs: dict[str, str] = {}
+    expected_ref_by_version: dict[str, str] = {}
+    for version_id, version in versions.items():
+        agent = agents.get(str(version.agent_id))
+        slug = agent.slug if agent is not None else "agent"
+        ref = image_ref(slug, version.number, version_id)
+        expected_refs[ref] = version_id
+        expected_ref_by_version[version_id] = ref
+    legacy_refs = {legacy_image_ref(version_id): version_id for version_id in versions}
+
+    resolved: dict[str, str | None] = {}
+    for tag in tags:
+        resolved[tag] = await _resolve_version_id(
+            tag, expected_refs, legacy_refs, set(versions)
+        )
+
+    image_version_ids = {vid for vid in resolved.values() if vid is not None}
+
     # 只把 Docker 里真实存在镜像且不是 release 的版本作为 draft 保留候选；
     # 正在构建、尚未产生镜像的新版本不会顶掉上一版镜像。
     drafts_by_agent: dict[str, list[str]] = {}
-    for version_id, version in versions.items():
-        if version_id in release_ids or version_id not in tag_version_ids:
+    for version_id in image_version_ids:
+        if version_id in release_ids:
             continue
+        version = versions[version_id]
         drafts_by_agent.setdefault(str(version.agent_id), []).append(version_id)
 
     draft_keep_ids: set[str] = set()
@@ -144,21 +190,49 @@ async def _prune_agent_images(
     }
 
     to_remove: list[dict[str, str]] = []
+    to_retag: list[dict[str, str]] = []
     for tag in tags:
-        version_id = tag.split(":", 1)[1]
+        version_id = resolved[tag]
         if version_id in keep_ids:
+            expected = expected_ref_by_version.get(version_id)
+            if expected and tag != expected:
+                version = versions[version_id]
+                owner = agents.get(str(version.agent_id))
+                to_retag.append(
+                    {
+                        "from": tag,
+                        "to": expected,
+                        "agent": owner.slug if owner is not None else "?",
+                        "reason": f"旧 tag -> 可读 tag (v{version.number})",
+                    }
+                )
             continue
-        version = versions.get(version_id)
+        version = versions.get(version_id) if version_id else None
         if version is None:
             reason = "版本已删除"
             slug = "?"
         else:
-            slug = agents.get(str(version.agent_id), "?")
+            slug = agents.get(str(version.agent_id)).slug if str(version.agent_id) in agents else "?"
             reason = f"旧 draft (v{version.number}, {version.status})"
         to_remove.append({"tag": tag, "agent": slug, "reason": reason})
 
-    removed = 0
+    retagged = 0
     skipped: list[dict[str, str]] = []
+    if not dry_run:
+        for item in to_retag:
+            code, out = await _docker("tag", item["from"], item["to"])
+            if code != 0:
+                error = out.strip().splitlines()[-1] if out.strip() else str(code)
+                skipped.append({"tag": item["from"], "error": f"retag failed: {error}"})
+                continue
+            code, out = await _docker("rmi", item["from"])
+            if code == 0:
+                retagged += 1
+            else:
+                error = out.strip().splitlines()[-1] if out.strip() else str(code)
+                skipped.append({"tag": item["from"], "error": f"untag failed: {error}"})
+
+    removed = 0
     if not dry_run:
         for item in to_remove:
             code, out = await _docker("rmi", item["tag"])
@@ -172,7 +246,9 @@ async def _prune_agent_images(
         "total_images": len(tags),
         "keep": keep_counts,
         "to_remove": to_remove,
+        "to_retag": to_retag,
         "removed": removed,
+        "retagged": retagged,
         "skipped": skipped,
         "dry_run": dry_run,
     }
