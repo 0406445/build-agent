@@ -65,15 +65,25 @@ node scripts/platform_tasks.mjs list
 node scripts/platform_tasks.mjs add "实现退款查询工具" --detail "tools.py"
 node scripts/platform_tasks.mjs update <id> --status doing
 node scripts/platform_tasks.mjs done <id> --detail "已实现并通过 smoke"
+node scripts/platform_tasks.mjs update <id> --status blocked --detail "卡在：XXX 接口未提供"
+node scripts/platform_tasks.mjs archive <id>
 node scripts/platform_tasks.mjs remove <id>
 ```
 
 维护规则：
 
-- **用户明确要做的事** → 一条 `todo`；开始做 → `doing`；做完 → `done` 并写结果；不需要了 → `remove`；
+- **改代码前必须先进入任务表（硬规则）**：任何修改代码 / `design.json` / 工作区 `AGENTS.md`
+  之前，必须先 `add` 一条 `todo` 或把已有任务 `update` 为 `doing`；
+  没有对应的 `doing` 任务不得动手。改完标 `done` 并写 `--detail` 结果；
+- **分类维护**：
+  - `doing`：当前正在做的，最多 1-3 条；
+  - `todo`：接下来要做的，**最多 10 条**；满了不能再加，必须先完成、`remove` 或 `archive`
+    旧任务，或把暂不做的 `update --status blocked --detail "卡点"`；
+  - `blocked`：卡住/暂缓的任务，必须在 `detail` 写明原因；
+  - `done`：最近完成的 5 条保留在活跃区，更早的由平台自动归档（`archive`）；
 - 一个任务是一件**可交付的工作**（改工具 / 加节点 / 接知识库 / 补验证），
-  不要按聊天轮次、提问或解释拆任务；
-- 不要重复建同一个任务；列表保持 3-8 条，已完成的只保留最近几条；
+  不要按聊天轮次、提问或解释拆任务；不要重复建同一个任务；
+- 需求/方向变化时先清理过期任务，再补新任务；
 - 每轮结束前检查任务状态是否和实际交付一致；不一致先改任务表，再结束本轮。
 
 ### 什么时候必须先问

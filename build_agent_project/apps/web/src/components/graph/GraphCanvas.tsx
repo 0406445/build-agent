@@ -8,6 +8,8 @@ import {
   Position,
   ReactFlow,
   ReactFlowProvider,
+  useNodesInitialized,
+  useNodesState,
   useReactFlow,
   type Edge,
   type Node,
@@ -37,8 +39,11 @@ export interface GraphCanvasProps {
   className?: string
 }
 
-const NODE_WIDTH = 190
-const NODE_HEIGHT = 72
+const NODE_WIDTH = 200
+const NODE_HEIGHT = 76
+const MAX_EDGE_LABEL = 12
+
+const EMPTY_IDS: string[] = []
 
 const nodeTypes = {
   graphNode: GraphNodeCard,
@@ -46,9 +51,9 @@ const nodeTypes = {
 
 export function GraphCanvas({
   graph,
-  activeNodeIds = [],
-  completedNodeIds = [],
-  failedNodeIds = [],
+  activeNodeIds = EMPTY_IDS,
+  completedNodeIds = EMPTY_IDS,
+  failedNodeIds = EMPTY_IDS,
   onSubgraphClick,
   className,
 }: GraphCanvasProps) {
@@ -75,6 +80,7 @@ function GraphCanvasInner({
   onSubgraphClick,
 }: Omit<GraphCanvasProps, 'className'>) {
   const { fitView } = useReactFlow()
+  const nodesInitialized = useNodesInitialized()
 
   const layoutKey = useMemo(
     () =>
@@ -84,7 +90,7 @@ function GraphCanvasInner({
     [graph],
   )
 
-  const { nodes, edges } = useMemo(
+  const layout = useMemo(
     () =>
       buildLayout(
         graph,
@@ -95,22 +101,32 @@ function GraphCanvasInner({
     [graph, activeNodeIds, completedNodeIds, failedNodeIds],
   )
 
+  const [nodes, setNodes, onNodesChange] = useNodesState<GraphFlowNode>(
+    layout.nodes,
+  )
+  const edges = layout.edges
+
   useEffect(() => {
+    setNodes(layout.nodes)
+  }, [layout.nodes, setNodes])
+
+  useEffect(() => {
+    if (!nodesInitialized) return
     const frame = window.requestAnimationFrame(() => {
-      void fitView({ padding: 0.18, duration: 200 })
+      void fitView({ padding: 0.16, duration: 200, maxZoom: 1.15 })
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [layoutKey, fitView])
+  }, [layoutKey, nodesInitialized, fitView])
 
   return (
     <ReactFlow
       nodes={nodes}
       edges={edges}
       nodeTypes={nodeTypes}
-      fitView
+      onNodesChange={onNodesChange}
       minZoom={0.2}
-      maxZoom={1.8}
-      nodesDraggable={false}
+      maxZoom={2}
+      nodesDraggable
       nodesConnectable={false}
       edgesFocusable={false}
       elementsSelectable
@@ -139,7 +155,7 @@ function GraphNodeCard({ data }: NodeProps<GraphFlowNode>) {
   return (
     <div
       className={cn(
-        'min-w-36 rounded-lg border px-3 py-2 text-center text-xs shadow-sm transition-colors',
+        'flex h-full w-full cursor-grab flex-col justify-center rounded-lg border px-3 py-1.5 text-center text-xs shadow-sm transition-colors active:cursor-grabbing',
         nodeTypeClass(nodeType),
         statusClass(status),
         nodeType === 'subgraph' && 'cursor-pointer border-dashed',
@@ -150,8 +166,8 @@ function GraphNodeCard({ data }: NodeProps<GraphFlowNode>) {
         position={Position.Top}
         className="!size-1 !border-0 !bg-transparent"
       />
-      <p className="max-w-44 truncate font-medium">{label}</p>
-      <p className="mt-0.5 line-clamp-2 max-w-44 text-[10px] leading-tight opacity-60">
+      <p className="max-w-full truncate font-medium">{label}</p>
+      <p className="mt-0.5 line-clamp-2 max-w-full text-[10px] leading-tight opacity-60">
         {description || nodeType}
       </p>
       <Handle
@@ -163,9 +179,20 @@ function GraphNodeCard({ data }: NodeProps<GraphFlowNode>) {
   )
 }
 
-function shortEdgeLabel(text: string | null | undefined, max = 18): string | undefined {
+function shortEdgeLabel(
+  text: string | null | undefined,
+  max = MAX_EDGE_LABEL,
+): string | undefined {
   if (!text) return undefined
   return text.length > max ? `${text.slice(0, max)}…` : text
+}
+
+function estimateLabelWidth(text: string, fontSize = 11): number {
+  let width = 0
+  for (const char of text) {
+    width += char.charCodeAt(0) > 255 ? fontSize : fontSize * 0.6
+  }
+  return Math.ceil(width) + 18
 }
 
 function nodeTypeClass(nodeType: string): string {
@@ -226,10 +253,10 @@ function buildLayout(
   layout.setDefaultEdgeLabel(() => ({}))
   layout.setGraph({
     rankdir: 'TB',
-    nodesep: 36,
-    ranksep: 56,
-    marginx: 16,
-    marginy: 16,
+    nodesep: 64,
+    ranksep: 88,
+    marginx: 24,
+    marginy: 24,
   })
 
   const nodeIds = new Set(graph.nodes.map((node) => node.id))
@@ -238,7 +265,17 @@ function buildLayout(
     layout.setNode(node.id, { width: NODE_WIDTH, height: NODE_HEIGHT })
   }
   for (const edge of graph.edges) {
-    if (nodeIds.has(edge.source) && nodeIds.has(edge.target)) {
+    if (!nodeIds.has(edge.source) || !nodeIds.has(edge.target)) continue
+    const label = edge.conditional
+      ? shortEdgeLabel(edge.label ?? '满足条件时')
+      : undefined
+    if (label) {
+      layout.setEdge(edge.source, edge.target, {
+        labelpos: 'c',
+        width: estimateLabelWidth(label),
+        height: 20,
+      })
+    } else {
       layout.setEdge(edge.source, edge.target)
     }
   }
@@ -253,10 +290,14 @@ function buildLayout(
     return {
       id: node.id,
       type: 'graphNode',
-      draggable: false,
+      draggable: true,
       position: {
         x: (position?.x ?? 0) - NODE_WIDTH / 2,
         y: (position?.y ?? 0) - NODE_HEIGHT / 2,
+      },
+      style: {
+        width: NODE_WIDTH,
+        height: NODE_HEIGHT,
       },
       data: {
         label: node.label ?? node.name,
@@ -281,7 +322,9 @@ function buildLayout(
       source: edge.source,
       target: edge.target,
       type: 'smoothstep',
-      label: shortEdgeLabel(edge.label ?? (edge.conditional ? '满足条件时' : undefined)),
+      label: edge.conditional
+        ? shortEdgeLabel(edge.label ?? '满足条件时')
+        : undefined,
       markerEnd: {
         type: MarkerType.ArrowClosed,
         width: 16,
@@ -294,15 +337,18 @@ function buildLayout(
         strokeDasharray: edge.conditional ? '6 4' : undefined,
       },
       labelStyle: {
-        fill: '#d4d4d4',
+        fill: '#e5e5e5',
         fontSize: 11,
+        fontWeight: 500,
       },
       labelBgStyle: {
-        fill: '#0a0a0a',
-        fillOpacity: 0.85,
+        fill: '#171717',
+        fillOpacity: 0.95,
+        stroke: '#404040',
+        strokeWidth: 1,
       },
-      labelBgPadding: [4, 2],
-      labelBgBorderRadius: 4,
+      labelBgPadding: [6, 3],
+      labelBgBorderRadius: 6,
     }))
 
   return { nodes, edges }

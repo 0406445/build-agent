@@ -75,6 +75,78 @@ async def test_tasks_validation(client: httpx.AsyncClient, agent: dict) -> None:
     assert resp.json()["error"]["code"] == "VALIDATION_ERROR"
 
 
+async def test_todo_limit_10(client: httpx.AsyncClient, agent: dict) -> None:
+    aid = agent["id"]
+    tasks = [{"title": f"待做 {index}", "status": "todo"} for index in range(10)]
+    resp = await client.put(f"/api/agents/{aid}/tasks", json={"tasks": tasks})
+    assert resp.status_code == 200
+    assert len(resp.json()["items"]) == 10
+
+    resp = await client.put(
+        f"/api/agents/{aid}/tasks",
+        json={"tasks": tasks + [{"title": "第 11 条", "status": "todo"}]},
+    )
+    assert resp.status_code == 400
+    assert resp.json()["error"]["code"] == "VALIDATION_ERROR"
+    assert "10" in resp.json()["error"]["message"]
+
+
+async def test_auto_archive_old_done(client: httpx.AsyncClient, agent: dict) -> None:
+    aid = agent["id"]
+    tasks = [{"title": f"完成 {index}", "status": "done"} for index in range(7)]
+    resp = await client.put(f"/api/agents/{aid}/tasks", json={"tasks": tasks})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(body["items"]) == 5
+    assert len(body["archived"]) == 2
+    assert all(item["archived_at"] for item in body["archived"])
+
+    # 归档任务保留，后续 PUT 不会丢失
+    fetched = (await client.get(f"/api/agents/{aid}/tasks")).json()
+    assert len(fetched["items"]) == 5
+    assert len(fetched["archived"]) == 2
+
+
+async def test_archive_task_and_preserve_updated_at(
+    client: httpx.AsyncClient, agent: dict
+) -> None:
+    aid = agent["id"]
+    resp = await client.put(
+        f"/api/agents/{aid}/tasks",
+        json={"tasks": [{"title": "做 A", "status": "todo"}]},
+    )
+    task = resp.json()["items"][0]
+    updated_at = task["updated_at"]
+
+    # 未改动的任务 updated_at 不变
+    resp = await client.put(
+        f"/api/agents/{aid}/tasks",
+        json={
+            "tasks": [
+                {"id": task["id"], "title": "做 A", "status": "todo"},
+                {"title": "做 B", "status": "todo"},
+            ]
+        },
+    )
+    assert resp.status_code == 200
+    items = resp.json()["items"]
+    first = next(item for item in items if item["id"] == task["id"])
+    assert first["updated_at"] == updated_at
+
+    # 手动归档
+    resp = await client.put(
+        f"/api/agents/{aid}/tasks",
+        json={
+            "tasks": [
+                {"id": task["id"], "title": "做 A", "status": "todo", "archived": True},
+            ]
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.json()["items"] == []
+    assert resp.json()["archived"][0]["id"] == task["id"]
+
+
 async def test_tasks_unknown_agent(client: httpx.AsyncClient) -> None:
     resp = await client.get(
         "/api/agents/00000000-0000-0000-0000-000000000000/tasks"

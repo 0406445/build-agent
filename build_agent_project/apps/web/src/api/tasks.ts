@@ -11,10 +11,12 @@ export interface AgentTask {
   source: TaskSource
   created_at: string
   updated_at: string
+  archived_at?: string | null
 }
 
 export interface TaskList {
   items: AgentTask[]
+  archived: AgentTask[]
 }
 
 export function listTasks(agentId: string): Promise<TaskList> {

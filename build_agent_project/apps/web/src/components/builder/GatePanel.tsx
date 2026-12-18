@@ -245,6 +245,7 @@ function TasksCard({
   reloadToken: number
 }) {
   const [items, setItems] = useState<AgentTask[]>([])
+  const [archived, setArchived] = useState<AgentTask[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [localToken, setLocalToken] = useState(0)
@@ -252,6 +253,7 @@ function TasksCard({
   useEffect(() => {
     if (!agentId) {
       setItems([])
+      setArchived([])
       setLoading(false)
       setError(null)
       return
@@ -261,7 +263,10 @@ function TasksCard({
     setError(null)
     listTasks(agentId)
       .then((data) => {
-        if (!cancelled) setItems(data.items)
+        if (!cancelled) {
+          setItems(data.items)
+          setArchived(data.archived ?? [])
+        }
       })
       .catch((err: unknown) => {
         if (!cancelled) setError(getErrorMessage(err))
@@ -283,6 +288,8 @@ function TasksCard({
     )
     .map(({ item }) => item)
   const doneCount = items.filter((item) => item.status === 'done').length
+  const todoCount = items.filter((item) => item.status === 'todo').length
+  const todoFull = todoCount >= 10
 
   return (
     <Card className="bg-neutral-900/40">
@@ -295,9 +302,12 @@ function TasksCard({
         </div>
         <div className="flex items-center gap-1.5">
           {items.length > 0 ? (
-            <Badge variant="secondary">
-              {doneCount}/{items.length} 已完成
+            <Badge variant={todoFull ? 'warning' : 'secondary'}>
+              待做 {todoCount}/10
             </Badge>
+          ) : null}
+          {doneCount > 0 ? (
+            <Badge variant="success">已完成 {doneCount}</Badge>
           ) : null}
           <Button
             variant="ghost"
@@ -313,8 +323,13 @@ function TasksCard({
 
       <CardContent className="space-y-2 px-4 pb-4">
         <p className="text-[10px] leading-4 text-neutral-600">
-          由 Builder 在对话中自动维护，只读。
+          由 Builder 在对话中自动维护，只读。改代码前必须先进入任务表；待做上限 10 条，已完成保留最近 5 条，更早自动归档。
         </p>
+        {todoFull ? (
+          <div className="rounded-md border border-amber-900/50 bg-amber-950/20 px-2.5 py-2 text-[10px] leading-4 text-amber-300">
+            待做任务已满 10 条，Builder 需要先完成、删除或归档旧任务，或把暂不做的标记为阻塞，才能继续添加。
+          </div>
+        ) : null}
         {loading && items.length === 0 ? (
           <div className="flex items-center gap-2 py-4 text-[11px] text-neutral-500">
             <Loader2 className="size-3 animate-spin" />
@@ -365,6 +380,43 @@ function TasksCard({
             })}
           </ul>
         )}
+        {archived.length > 0 ? (
+          <details className="rounded-md border border-neutral-800 bg-neutral-950/30 px-2.5 py-2">
+            <summary className="cursor-pointer text-[10px] text-neutral-500 hover:text-neutral-300">
+              已归档 {archived.length} 条（保留历史，不注入 Builder）
+            </summary>
+            <ul className="mt-2 space-y-1.5">
+              {archived.map((task) => {
+                const meta = TASK_STATUS_META[task.status]
+                return (
+                  <li
+                    key={task.id}
+                    className="flex items-start justify-between gap-2 border-t border-neutral-800/60 pt-1.5 first:border-t-0 first:pt-0"
+                  >
+                    <div className="min-w-0">
+                      <p className="break-words text-[10px] text-neutral-500">
+                        {task.title}
+                      </p>
+                      {task.detail ? (
+                        <p className="mt-0.5 break-words text-[10px] text-neutral-600">
+                          {task.detail}
+                        </p>
+                      ) : null}
+                      {task.archived_at ? (
+                        <p className="mt-0.5 text-[10px] text-neutral-700">
+                          归档于 {formatDateTime(task.archived_at)}
+                        </p>
+                      ) : null}
+                    </div>
+                    <Badge variant={meta.variant} className="shrink-0">
+                      {meta.label}
+                    </Badge>
+                  </li>
+                )
+              })}
+            </ul>
+          </details>
+        ) : null}
       </CardContent>
     </Card>
   )

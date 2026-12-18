@@ -340,25 +340,32 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
     open_questions: requirementCard?.open_questions ?? [],
   });
 
-  // 任务板同样存在 DB；注入给 Builder，避免每轮重新 list
+  // 任务板同样存在 DB；只注入活跃任务（归档不注入），避免每轮重新 list
   let taskText = "[]";
+  let archivedTaskCount = 0;
+  let initialTaskItems: Json[] = [];
   try {
     const response = await fetch(`${controlPlaneUrl}/agents/${agentId}/tasks`, {
       headers: controlPlaneHeaders,
     });
     if (response.ok) {
       const data = (await response.json()) as Json;
-      taskText = JSON.stringify(data.items ?? []);
+      const items = Array.isArray(data.items) ? (data.items as Json[]) : [];
+      initialTaskItems = items;
+      taskText = JSON.stringify(items);
+      archivedTaskCount = Array.isArray(data.archived) ? data.archived.length : 0;
     }
   } catch {
     taskText = "[]";
   }
 
   const taskHint = [
-    "[平台任务板] 当前任务（id/title/status/detail）：",
+    `[平台任务板] 当前活跃任务（id/title/status/detail；另有 ${archivedTaskCount} 条已归档，不注入）：`,
     taskText,
-    "用 scripts/platform_tasks.mjs 维护：用户确认要做什么时加 todo；开始做标 doing；做完标 done 并写结果；废弃的删掉。",
-    "只记录可交付的工作项，不要把闲聊、问答、澄清问题写成任务。",
+    "硬规则：任何修改代码/design.json/工作区 AGENTS.md 之前，必须先把要做的事写进任务表：add 一条 todo 或把已有任务 update 为 doing；没有对应的 doing 任务不得修改代码。",
+    "做完标 done 并写 --detail 结果；停止/失败未完成改回 todo 或 blocked（blocked 必须在 detail 写清卡点）。",
+    "待做(todo)上限 10 条，满了不能再加：先完成、remove 或 archive 旧任务，或 update --status blocked 归档为阻塞。",
+    "已完成只保留最近 5 条活跃，更早的平台自动归档；不要按聊天轮次/提问建任务，只记录可交付的工作项。",
   ].join("\n");
 
   args.push(
@@ -510,6 +517,39 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
         await syncBack(authoring, workspace);
       } catch (err) {
         stderr += `\nsync back failed: ${err instanceof Error ? err.message : String(err)}`;
+      }
+      // 改代码前必须先进入任务表：本轮至少要有一条 doing 任务或本轮完成的任务
+      try {
+        const taskResponse = await fetch(`${controlPlaneUrl}/agents/${agentId}/tasks`, {
+          headers: controlPlaneHeaders,
+        });
+        if (taskResponse.ok) {
+          const taskData = (await taskResponse.json()) as Json;
+          const afterItems = Array.isArray(taskData.items)
+            ? (taskData.items as Json[])
+            : [];
+          const before = new Map(
+            initialTaskItems.map((item) => [
+              String(item.id),
+              `${String(item.title)}|${String(item.status)}|${String(item.detail)}`,
+            ]),
+          );
+          const touched = afterItems.filter(
+            (item) =>
+              before.get(String(item.id)) !==
+              `${String(item.title)}|${String(item.status)}|${String(item.detail)}`,
+          );
+          const hasDoing = afterItems.some((item) => item.status === "doing");
+          const completedNow = touched.some((item) => item.status === "done");
+          if (!hasDoing && !completedNow) {
+            sse(res, "text", {
+              delta:
+                "\n\n> 平台提醒：本轮修改了代码，但任务表里没有 doing 任务，也没有本轮完成的任务。修改代码前必须先在任务表登记任务并开始执行（`node scripts/platform_tasks.mjs add/update`）。",
+            });
+          }
+        }
+      } catch {
+        /* 任务检查失败不阻断本轮 */
       }
     }
     exitCode = code;

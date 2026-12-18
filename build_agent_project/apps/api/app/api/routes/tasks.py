@@ -2,6 +2,11 @@
 
 任务存在 draft.tasks（JSONB list），与需求卡/设计契约一起按 Agent 草稿保存。
 面板只读；写入只通过 GET + PUT 全量替换（Builder 脚本 platform_tasks.mjs 使用）。
+
+规则：
+- 活跃 todo 最多 10 条（满了拒绝新增，要求先完成/归档/转 blocked）；
+- 活跃 done 只保留最近 5 条，更早的自动归档（archived_at）；
+- 归档任务不进入 Builder 每轮注入，只作为历史记录供 UI 折叠查看。
 """
 
 from __future__ import annotations
@@ -24,6 +29,8 @@ router = APIRouter(tags=["tasks"])
 Session = Annotated[AsyncSession, Depends(get_session)]
 
 MAX_TASKS = 100
+MAX_ACTIVE_TODO = 10
+MAX_ACTIVE_DONE = 5
 
 
 async def _draft(session: AsyncSession, agent_id: uuid.UUID) -> Draft:
@@ -55,10 +62,8 @@ def _normalize(
             f"too many tasks (max {MAX_TASKS})",
             status_code=400,
         )
-    created_by_id = {
-        str(row.get("id")): str(row.get("created_at") or now)
-        for row in existing
-        if row.get("id")
+    existing_by_id = {
+        str(row.get("id")): row for row in existing if row.get("id")
     }
     rows: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -71,28 +76,72 @@ def _normalize(
                 status_code=400,
             )
         seen.add(task_id)
+        previous = existing_by_id.get(task_id) or {}
+        was_archived = bool(previous.get("archived_at"))
+        archived_at_raw = previous.get("archived_at")
+        archived = bool(item.archived) or was_archived
+        if archived:
+            archived_at = str(archived_at_raw) if archived_at_raw else now
+        else:
+            archived_at = None
+        unchanged = bool(
+            previous
+            and str(previous.get("title") or "") == item.title
+            and str(previous.get("status") or "") == item.status
+            and str(previous.get("detail") or "") == item.detail
+            and str(previous.get("source") or "builder") == item.source
+            and was_archived == archived
+        )
+        updated_at = (
+            str(previous.get("updated_at") or now) if unchanged else now
+        )
         rows.append(
             {
                 "id": task_id,
-                "title": item.title.strip(),
+                "title": item.title,
                 "status": item.status,
                 "detail": item.detail,
                 "source": item.source,
-                "created_at": created_by_id.get(task_id, now),
-                "updated_at": now,
+                "created_at": str(previous.get("created_at") or now),
+                "updated_at": updated_at,
+                "archived_at": archived_at,
             }
         )
+
+    active_todo = [
+        row for row in rows if not row["archived_at"] and row["status"] == "todo"
+    ]
+    if len(active_todo) > MAX_ACTIVE_TODO:
+        raise AppError(
+            "VALIDATION_ERROR",
+            f"待做任务最多 {MAX_ACTIVE_TODO} 条（当前 {len(active_todo)} 条）：请先完成、删除或归档旧任务，或把暂不做的标记为 blocked",
+            status_code=400,
+        )
+
+    # 活跃 done 只保留最近 MAX_ACTIVE_DONE 条，其余自动归档
+    active_done = [
+        row for row in rows if not row["archived_at"] and row["status"] == "done"
+    ]
+    if len(active_done) > MAX_ACTIVE_DONE:
+        active_done.sort(key=lambda row: row["updated_at"], reverse=True)
+        for row in active_done[MAX_ACTIVE_DONE:]:
+            row["archived_at"] = now
     return rows
 
 
 def _out(rows: list[dict[str, Any]]) -> TaskListOut:
-    items: list[TaskOut] = []
+    active: list[TaskOut] = []
+    archived: list[TaskOut] = []
     for row in rows:
         try:
-            items.append(TaskOut(**row))
+            task = TaskOut(**row)
         except Exception:  # noqa: BLE001, S112 - 跳过历史脏数据，避免整个面板不可用
             continue
-    return TaskListOut(items=items)
+        if task.archived_at is not None:
+            archived.append(task)
+        else:
+            active.append(task)
+    return TaskListOut(items=active, archived=archived)
 
 
 @router.get("/agents/{agent_id}/tasks", response_model=TaskListOut)

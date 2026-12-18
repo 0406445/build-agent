@@ -21,6 +21,7 @@ class TaskInput(BaseModel):
     status: TaskStatus = "todo"
     detail: str = Field(default="", max_length=2000)
     source: TaskSource = "builder"
+    archived: bool = False
 
     @field_validator("title")
     @classmethod
@@ -39,10 +40,12 @@ class TaskOut(BaseModel):
     source: TaskSource = "builder"
     created_at: datetime = Field(default_factory=_now)
     updated_at: datetime = Field(default_factory=_now)
+    archived_at: datetime | None = None
 
 
 class TaskListOut(BaseModel):
     items: list[TaskOut] = Field(default_factory=list)
+    archived: list[TaskOut] = Field(default_factory=list)
 
 
 class TaskListInput(BaseModel):

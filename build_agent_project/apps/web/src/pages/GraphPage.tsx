@@ -88,7 +88,7 @@ export function GraphPage() {
       view.graph.nodes.map((node) => [node.id, node.label ?? node.name]),
     )
     return view.graph.edges
-      .filter((edge) => Boolean(edge.label))
+      .filter((edge) => edge.conditional && Boolean(edge.label))
       .map((edge, index) => ({
         key: `${edge.source}-${edge.target}-${index}`,
         from: labels.get(edge.source) ?? edge.source,
@@ -267,6 +267,8 @@ export function GraphPage() {
               <Legend color="bg-rose-950 border-rose-800" label="结束" />
               <span className="text-neutral-700">|</span>
               <span>条件边虚线</span>
+              <span className="text-neutral-700">|</span>
+              <span>可拖动节点调整位置</span>
             </div>
           ) : null}
         </div>

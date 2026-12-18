@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowLeft,
   Bot,
@@ -10,12 +10,14 @@ import {
   Hammer,
   KeyRound,
   Loader2,
+  Pencil,
+  Trash2,
   Unlock,
   XCircle,
 } from 'lucide-react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import type { Agent, Build, Requirement } from '@shared/types'
-import { getAgent } from '@/api/agents'
+import { deleteAgent, getAgent, updateAgent } from '@/api/agents'
 import type { BuilderSelfTestData, DraftDiff } from '@/api/builder'
 import { getDesign, saveDesign, type DesignPayload, type DesignTest } from '@/api/design'
 import {
@@ -42,8 +44,17 @@ import type {
 } from '@/components/builder/types'
 import { AgentTabs } from '@/components/layout/AgentTabs'
 import { Badge } from '@/components/ui/badge'
-import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { cn } from '@/lib/utils'
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -52,11 +63,19 @@ const POLL_TIMEOUT_MS = 10 * 60 * 1000
 
 export function BuilderPage() {
   const { agentId } = useParams<{ agentId: string }>()
+  const navigate = useNavigate()
   const isRealAgentId = Boolean(agentId && UUID_PATTERN.test(agentId))
 
   const [requirement, setRequirement] = useState<Requirement | null>(null)
   const [agent, setAgent] = useState<Agent | null>(null)
   const [agentLoaded, setAgentLoaded] = useState(false)
+  const [renameOpen, setRenameOpen] = useState(false)
+  const [renameInput, setRenameInput] = useState('')
+  const [renameSaving, setRenameSaving] = useState(false)
+  const [renameError, setRenameError] = useState<string | null>(null)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleteSaving, setDeleteSaving] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const [requirementLoading, setRequirementLoading] = useState(true)
   const [requirementError, setRequirementError] = useState<string | null>(null)
   const [requirementReloadToken, setRequirementReloadToken] = useState(0)
@@ -150,6 +169,10 @@ export function BuilderPage() {
     setTasksReloadToken(0)
     setSelfTest(null)
     setSelfTestUnseen(false)
+    setRenameOpen(false)
+    setRenameError(null)
+    setDeleteOpen(false)
+    setDeleteError(null)
 
     return () => {
       invalidateRun()
@@ -175,6 +198,47 @@ export function BuilderPage() {
       cancelled = true
     }
   }, [agentId, isRealAgentId])
+
+  function openRename() {
+    setRenameInput(agent?.name ?? '')
+    setRenameError(null)
+    setRenameOpen(true)
+  }
+
+  async function handleRename(event: FormEvent) {
+    event.preventDefault()
+    const name = renameInput.trim()
+    if (!agentId || !name) {
+      setRenameError('请输入 Agent 名称')
+      return
+    }
+    setRenameSaving(true)
+    setRenameError(null)
+    try {
+      const updated = await updateAgent(agentId, { name })
+      setAgent(updated)
+      setRenameOpen(false)
+    } catch (err: unknown) {
+      setRenameError(getErrorMessage(err))
+    } finally {
+      setRenameSaving(false)
+    }
+  }
+
+  async function handleDeleteAgent() {
+    if (!agentId || deleteSaving) return
+    setDeleteSaving(true)
+    setDeleteError(null)
+    try {
+      await deleteAgent(agentId)
+      setDeleteOpen(false)
+      navigate('/agents')
+    } catch (err: unknown) {
+      setDeleteError(getErrorMessage(err))
+    } finally {
+      setDeleteSaving(false)
+    }
+  }
 
   useEffect(() => {
     if (!agentId) {
@@ -496,11 +560,24 @@ export function BuilderPage() {
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span
-                className="truncate text-sm font-medium text-neutral-200"
+                className="max-w-[16rem] truncate text-sm font-medium text-neutral-200"
                 title={agent?.name?.trim() || undefined}
               >
                 {agentName}
               </span>
+              {isRealAgentId ? (
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  disabled={!agent}
+                  onClick={openRename}
+                  title="编辑 Agent 名称"
+                  aria-label="编辑 Agent 名称"
+                  className="size-5 text-neutral-500 hover:text-neutral-200"
+                >
+                  <Pencil className="size-3" />
+                </Button>
+              ) : null}
               <Badge variant={statusVariant}>
                 {buildPhase === 'building' ? (
                   <Loader2 className="size-3 animate-spin" />
@@ -613,6 +690,22 @@ export function BuilderPage() {
             <Gauge className="size-3.5" />
             运行资源
           </Button>
+          {isRealAgentId ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!agent}
+              onClick={() => {
+                setDeleteError(null)
+                setDeleteOpen(true)
+              }}
+              title="删除 Agent（含版本、镜像、容器、工作区）"
+              className="text-red-300 hover:border-red-900/70 hover:text-red-200"
+            >
+              <Trash2 className="size-3.5" />
+              删除
+            </Button>
+          ) : null}
           <AgentTabs agentId={agentId ?? ''} />
         </div>
       </header>
@@ -723,6 +816,76 @@ export function BuilderPage() {
         open={envDrawerOpen}
         onClose={() => setEnvDrawerOpen(false)}
       />
+
+      <Dialog open={renameOpen} onOpenChange={setRenameOpen}>
+        <DialogHeader>
+          <DialogTitle>编辑 Agent 名称</DialogTitle>
+          <DialogDescription>名称会立即保存到平台，其他页面同步显示。</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={(event) => void handleRename(event)} className="mt-4 space-y-3">
+          <div className="space-y-1.5">
+            <Label htmlFor="builder-agent-name">Agent 名称</Label>
+            <Input
+              id="builder-agent-name"
+              value={renameInput}
+              onChange={(event) => setRenameInput(event.target.value)}
+              maxLength={80}
+              autoFocus
+              disabled={renameSaving}
+              placeholder="请输入名称"
+            />
+          </div>
+          {renameError ? (
+            <p className="break-words text-[11px] leading-5 text-red-400">{renameError}</p>
+          ) : null}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setRenameOpen(false)}
+              disabled={renameSaving}
+            >
+              取消
+            </Button>
+            <Button type="submit" disabled={renameSaving || !renameInput.trim()}>
+              {renameSaving ? '保存中…' : '保存'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </Dialog>
+
+      <Dialog
+        open={deleteOpen}
+        onOpenChange={(open) => {
+          if (!deleteSaving) setDeleteOpen(open)
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle>删除 Agent「{agent?.name ?? '—'}」？</DialogTitle>
+          <DialogDescription>
+            会同时删除它的版本、镜像、容器、草稿数据库和工作区，当前 Builder 会话也会一并移除，操作不可恢复。
+          </DialogDescription>
+        </DialogHeader>
+        {deleteError ? (
+          <p className="mt-3 break-words text-[11px] leading-5 text-red-400">{deleteError}</p>
+        ) : null}
+        <DialogFooter className="mt-5">
+          <Button
+            variant="outline"
+            onClick={() => setDeleteOpen(false)}
+            disabled={deleteSaving}
+          >
+            取消
+          </Button>
+          <Button
+            variant="destructive"
+            onClick={() => void handleDeleteAgent()}
+            disabled={deleteSaving}
+          >
+            {deleteSaving ? '删除中…' : '确认删除'}
+          </Button>
+        </DialogFooter>
+      </Dialog>
 
       <RuntimeDrawer
         open={runtimeDrawerOpen}
