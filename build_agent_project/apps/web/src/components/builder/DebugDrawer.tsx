@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Circle,
   Loader2,
+  MessageSquare,
   Send,
   ShieldCheck,
   Square,
@@ -35,10 +36,16 @@ interface DebugMessage {
   content: string
 }
 
-interface DebugNode {
+type TimelineKind = 'start' | 'node' | 'message' | 'tool' | 'interrupt' | 'error' | 'done'
+
+interface TimelineEvent {
   id: string
+  /** 相对本次运行开始的毫秒数。 */
+  at: number
+  kind: TimelineKind
   label: string
-  status: 'active' | 'completed' | 'failed'
+  detail?: string
+  status?: 'active' | 'completed' | 'failed'
 }
 
 interface DebugDrawerProps {
@@ -59,6 +66,15 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null
+}
+
+function compactJson(value: unknown): string {
+  try {
+    const text = JSON.stringify(value)
+    return text && text.length > 180 ? `${text.slice(0, 180)}…` : text || String(value)
+  } catch {
+    return String(value)
+  }
 }
 
 function approvalLabel(payload: unknown): string {
@@ -142,7 +158,7 @@ export function DebugDrawer({ agentId, open, selfTest, onClose }: DebugDrawerPro
   const [loadError, setLoadError] = useState<string | null>(null)
   const [input, setInput] = useState('')
   const [messages, setMessages] = useState<DebugMessage[]>([])
-  const [nodes, setNodes] = useState<DebugNode[]>([])
+  const [timeline, setTimeline] = useState<TimelineEvent[]>([])
   const [tools, setTools] = useState<string[]>([])
   const [running, setRunning] = useState(false)
   const [deciding, setDeciding] = useState(false)
@@ -151,6 +167,10 @@ export function DebugDrawer({ agentId, open, selfTest, onClose }: DebugDrawerPro
   const [threadVersionId, setThreadVersionId] = useState<string | null>(null)
   const [interrupt, setInterrupt] = useState<unknown>(null)
   const streamRef = useRef<RunStream | null>(null)
+  const runStartedAtRef = useRef(Date.now())
+  const timelineSeqRef = useRef(0)
+  const resumingRef = useRef(false)
+  const outputLoggedRef = useRef(false)
 
   useEffect(() => {
     if (!open || !agentId) return
@@ -168,7 +188,7 @@ export function DebugDrawer({ agentId, open, selfTest, onClose }: DebugDrawerPro
           setThreadId(null)
           setThreadVersionId(latest.id)
           setMessages([])
-          setNodes([])
+          setTimeline([])
           setTools([])
           setInterrupt(null)
         }
@@ -195,15 +215,30 @@ export function DebugDrawer({ agentId, open, selfTest, onClose }: DebugDrawerPro
     return found?.label ?? found?.name ?? nodeId
   }
 
-  function upsertNode(nodeId: string, status: DebugNode['status'], label?: string) {
-    setNodes((current) => {
-      const text = label ?? labelFor(nodeId)
-      const index = current.findIndex((node) => node.id === nodeId)
-      if (index === -1) return [...current, { id: nodeId, label: text, status }]
-      const next = [...current]
-      next[index] = { ...next[index], status }
-      return next
-    })
+  function resetTimeline() {
+    runStartedAtRef.current = Date.now()
+    timelineSeqRef.current = 0
+    outputLoggedRef.current = false
+    resumingRef.current = false
+    setTimeline([])
+    setTools([])
+  }
+
+  function pushTimeline(
+    kind: TimelineKind,
+    label: string,
+    opts?: { detail?: string; status?: TimelineEvent['status'] },
+  ) {
+    timelineSeqRef.current += 1
+    const event: TimelineEvent = {
+      id: `tl-${runStartedAtRef.current}-${timelineSeqRef.current}`,
+      at: Date.now() - runStartedAtRef.current,
+      kind,
+      label,
+      detail: opts?.detail,
+      status: opts?.status,
+    }
+    setTimeline((current) => [...current, event])
   }
 
   function appendAssistant(text: string) {
@@ -226,26 +261,79 @@ export function DebugDrawer({ agentId, open, selfTest, onClose }: DebugDrawerPro
         if (eventName === 'metadata') {
           if (typeof data.thread_id === 'string') setThreadId(data.thread_id)
           if (typeof data.version_id === 'string') setThreadVersionId(data.version_id)
-        } else if (eventName === 'messages' && Array.isArray(data)) {
-          const chunk = data[0] as Record<string, unknown> | undefined
-          if (chunk && typeof chunk.content === 'string') appendAssistant(chunk.content)
-          const calls = chunk?.tool_calls
-          if (Array.isArray(calls) && calls.length > 0) {
-            setTools((current) => [
-              ...current,
-              ...calls
-                .map((call) => String((call as Record<string, unknown>).name ?? ''))
-                .filter(Boolean),
-            ])
+          pushTimeline('start', resumingRef.current ? '运行已恢复' : '运行已开始', {
+            detail: typeof data.run_id === 'string' ? `run ${data.run_id.slice(0, 8)}` : undefined,
+          })
+          resumingRef.current = false
+          outputLoggedRef.current = false
+        } else if (eventName === 'messages') {
+          const chunk = (Array.isArray(data) ? data[0] : data) as
+            | Record<string, unknown>
+            | undefined
+          const meta = (Array.isArray(data) ? data[1] : null) as
+            | Record<string, unknown>
+            | null
+          const sourceNode = meta && typeof meta.langgraph_node === 'string' ? meta.langgraph_node : null
+          const content = chunk && typeof chunk.content === 'string' ? chunk.content : ''
+          if (content.trim()) {
+            appendAssistant(content)
+            if (!outputLoggedRef.current) {
+              outputLoggedRef.current = true
+              pushTimeline(
+                'message',
+                sourceNode ? `模型输出 · ${labelFor(sourceNode)}` : '模型开始输出',
+              )
+            }
+          }
+          const calls = [
+            ...(Array.isArray(chunk?.tool_calls) ? chunk.tool_calls : []),
+            ...(Array.isArray(chunk?.tool_call_chunks) ? chunk.tool_call_chunks : []),
+          ]
+          if (calls.length > 0) {
+            const names = calls
+              .map((call) => String((call as Record<string, unknown>).name ?? ''))
+              .filter(Boolean)
+            if (names.length > 0) {
+              setTools((current) => [...current, ...names])
+              pushTimeline('tool', `调用工具：${Array.from(new Set(names)).join('、')}`)
+              outputLoggedRef.current = false
+            }
           }
         } else if (eventName === 'updates') {
           for (const nodeId of Object.keys(data)) {
             if (nodeId.startsWith('__')) continue
-            upsertNode(nodeId, 'completed')
+            pushTimeline('node', `节点完成：${labelFor(nodeId)}`, { status: 'completed' })
           }
         } else if (eventName === 'tasks') {
-          if (typeof data.name === 'string' && !data.name.startsWith('__')) {
-            upsertNode(data.name, data.error ? 'failed' : 'done' as never)
+          const name = typeof data.name === 'string' ? data.name : null
+          if (name && !name.startsWith('__')) {
+            // Aegra/LangGraph 的 tasks 有两种帧：
+            //   开始：{ id, name, input, triggers, metadata }
+            //   结束：{ id, name, error, result, interrupts }
+            const isFinish = 'result' in data || 'error' in data || 'interrupts' in data
+            if (isFinish) {
+              if (data.error) {
+                pushTimeline('node', `节点失败：${labelFor(name)}`, {
+                  status: 'failed',
+                  detail: compactJson(data.error),
+                })
+              } else if (
+                Array.isArray(data.interrupts) &&
+                data.interrupts.length > 0
+              ) {
+                pushTimeline('node', `节点中断：${labelFor(name)}`, { status: 'active' })
+              }
+              // 成功结束的帧不单独记：紧跟其后的 updates/updates 才是权威完成信号，避免重复。
+            } else {
+              const trigger =
+                Array.isArray(data.triggers) && data.triggers.length > 0
+                  ? String(data.triggers[0])
+                  : undefined
+              pushTimeline('node', `进入节点：${labelFor(name)}`, {
+                status: 'active',
+                detail: trigger,
+              })
+            }
           }
         } else if (eventName === 'values') {
           const interrupts = data.__interrupt__
@@ -253,11 +341,27 @@ export function DebugDrawer({ agentId, open, selfTest, onClose }: DebugDrawerPro
             const first = interrupts[0] as Record<string, unknown>
             const payload = first.value ?? first
             setInterrupt(payload)
-            upsertNode(APPROVAL_NODE, 'active', approvalLabel(payload))
+            pushTimeline('interrupt', `中断 · ${approvalLabel(payload)}`, {
+              status: 'active',
+              detail: compactJson(payload),
+            })
           }
+        } else if (eventName === 'custom') {
+          const source =
+            typeof data.source === 'string'
+              ? data.source
+              : typeof data.name === 'string'
+                ? data.name
+                : '自定义事件'
+          pushTimeline('tool', `自定义事件：${source}`, { detail: compactJson(data.data ?? data) })
         } else if (eventName === 'error') {
-          setError(String(data.message ?? '运行失败'))
+          const message = String(data.message ?? '运行失败')
+          setError(message)
+          pushTimeline('error', `错误：${message}`, { status: 'failed' })
         } else if (eventName === 'done') {
+          pushTimeline('done', `运行结束 · ${String(data.status ?? 'success')}`, {
+            status: 'completed',
+          })
           break
         }
       }
@@ -279,8 +383,8 @@ export function DebugDrawer({ agentId, open, selfTest, onClose }: DebugDrawerPro
     if (!content || !agentId || running || deciding || interrupt) return
     setInput('')
     setError(null)
-    setTools([])
-    setNodes([])
+    resetTimeline()
+    pushTimeline('start', '发起运行')
     setMessages((current) => [
       ...current,
       { id: `user-${Date.now()}`, role: 'user', content },
@@ -300,7 +404,10 @@ export function DebugDrawer({ agentId, open, selfTest, onClose }: DebugDrawerPro
     setDeciding(true)
     setError(null)
     setInterrupt(null)
-    upsertNode(APPROVAL_NODE, 'completed')
+    resumingRef.current = true
+    pushTimeline('node', `审批已${value ? '批准' : '拒绝'} · ${labelFor(APPROVAL_NODE)}`, {
+      status: 'completed',
+    })
     await consume(resumeDebug(agentId, threadId, value, threadVersionId ?? undefined))
   }
 
@@ -335,34 +442,52 @@ export function DebugDrawer({ agentId, open, selfTest, onClose }: DebugDrawerPro
           运行最近一次 Build 的草稿，不需要发布；同一会话多轮保留上下文。刚改完代码，请先点顶栏「Build 草稿」。
         </p>
 
-        {nodes.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5 border-b border-neutral-800 px-4 py-2">
-            {nodes.map((node) => (
-              <span
-                key={node.id}
-                className={cn(
-                  'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px]',
-                  node.status === 'completed'
-                    ? 'border-emerald-800/60 bg-emerald-950/40 text-emerald-300'
-                    : node.status === 'failed'
-                      ? 'border-red-800/60 bg-red-950/40 text-red-300'
-                      : 'border-amber-800/60 bg-amber-950/30 text-amber-300',
-                  // 亮色模式下用更深的文字色保证对比度
-                  theme === 'light' && node.status === 'completed' && 'text-emerald-700',
-                  theme === 'light' && node.status === 'failed' && 'text-red-700',
-                  theme === 'light' && node.status !== 'completed' && node.status !== 'failed' && 'text-amber-700',
-                )}
-              >
-                {node.status === 'completed' ? (
-                  <CheckCircle2 className="size-2.5" />
-                ) : node.status === 'failed' ? (
-                  <XCircle className="size-2.5" />
-                ) : (
-                  <Circle className="size-2.5" />
-                )}
-                {node.label}
-              </span>
-            ))}
+        {timeline.length > 0 ? (
+          <div className="shrink-0 border-b border-neutral-800 px-4 py-2">
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="text-[10px] font-medium text-neutral-400">执行过程</span>
+              <span className="text-[10px] text-neutral-600">{timeline.length} 个事件</span>
+            </div>
+            <ol className="max-h-40 space-y-1 overflow-y-auto pr-1">
+              {timeline.map((item) => (
+                <li key={item.id} className="flex items-start gap-2 text-[11px] leading-4">
+                  <span className="w-9 shrink-0 pt-px font-mono text-[10px] text-neutral-600">
+                    +{(item.at / 1000).toFixed(1)}s
+                  </span>
+                  <span className="mt-0.5 shrink-0">
+                    {item.status === 'failed' || item.kind === 'error' ? (
+                      <XCircle className="size-3 text-red-400" />
+                    ) : item.status === 'completed' || item.kind === 'done' ? (
+                      <CheckCircle2 className="size-3 text-emerald-400" />
+                    ) : item.status === 'active' || item.kind === 'interrupt' ? (
+                      <Loader2 className="size-3 animate-spin text-amber-400" />
+                    ) : item.kind === 'tool' ? (
+                      <Wrench className="size-3 text-amber-400/80" />
+                    ) : item.kind === 'message' ? (
+                      <MessageSquare className="size-3 text-sky-400/80" />
+                    ) : (
+                      <Circle className="size-3 text-neutral-600" />
+                    )}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span
+                      className={cn(
+                        theme === 'light' ? 'text-neutral-700' : 'text-neutral-300',
+                        (item.status === 'failed' || item.kind === 'error') &&
+                          (theme === 'light' ? 'text-red-700' : 'text-red-300'),
+                      )}
+                    >
+                      {item.label}
+                    </span>
+                    {item.detail ? (
+                      <span className="ml-1.5 break-all font-mono text-[10px] text-neutral-600">
+                        {item.detail}
+                      </span>
+                    ) : null}
+                  </span>
+                </li>
+              ))}
+            </ol>
           </div>
         ) : null}
 
@@ -436,7 +561,7 @@ export function DebugDrawer({ agentId, open, selfTest, onClose }: DebugDrawerPro
           {loadError ? <p className="text-xs text-red-300">{loadError}</p> : null}
           {messages.length === 0 ? (
             <p className="text-xs leading-5 text-neutral-500">
-              输入一条消息，直接在当前草稿上试跑。会显示每个节点的执行顺序。
+              输入一条消息，直接在当前草稿上试跑。上方会按发生顺序记录节点、工具调用与中断。
             </p>
           ) : null}
           {messages.map((message) => (

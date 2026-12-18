@@ -117,7 +117,15 @@ async def _iter_sse(resp: httpx.Response) -> AsyncIterator[tuple[str | None, str
 
 def _map_frame(event: str | None, raw: str) -> list[str]:
     """Aegra 事件名 -> 契约事件名。"""
-    if event in {"messages/partial", "messages/complete", "messages/metadata", "messages"}:
+    if event in {
+        "messages/partial",
+        "messages/complete",
+        "messages/metadata",
+        "messages",
+        # stream_mode 用 messages-tuple；部分 Aegra 版本按 mode 名发事件名。
+        # 实测默认发的是 messages，这里一并兼容，避免降级成 custom 被前端丢弃。
+        "messages-tuple",
+    }:
         return [sse("messages", _parse(raw))]
     if event == "end":
         return []

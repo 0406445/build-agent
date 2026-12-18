@@ -559,9 +559,9 @@ metadata → (messages | updates | tasks | values | custom)* → (done | error)
 | 事件 | data | 说明 |
 |---|---|---|
 | `metadata` | `{run_id, thread_id}` | 必发第一条 |
-| `messages` | `[chunk, metadata]` | 透传 Aegra/Agent Protocol 消息块 |
-| `updates` | `{<node_id>: <update>}` | 节点级状态更新；前端按 node_id 高亮 |
-| `tasks` | `{id, name, namespace, status, ...}` | 节点开始/结束；`namespace` 用于子图 |
+| `messages` | `[chunk, metadata]` | 透传 Aegra/Agent Protocol 消息块；请求用 `stream_mode=messages-tuple`，但 Aegra 发出的事件名实测为 `messages`（后端两种都兼容） |
+| `updates` | `{<node_id>: <update>}` | 节点级状态更新；节点完成的权威信号；前端按 node_id 高亮 |
+| `tasks` | `{id, name, ...}` | 节点开始/结束两类帧：开始含 `input`/`triggers`，结束含 `error`/`result`/`interrupts`（`error` 为 null 表示成功）；同一 `id` 出现两次 |
 | `values` | 状态快照 / `__interrupt__` | HITL 中断 |
 | `custom` | 工具/自定义事件 | 工具卡渲染 |
 | `error` | `{code, message}` | 终止流 |
